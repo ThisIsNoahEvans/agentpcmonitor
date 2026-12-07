@@ -18,8 +18,6 @@ function trend(p) {
   return `<span class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`;
 }
 
-let showAll = false;
-
 export function renderUsage(u) {
   const body = $('usage-body');
   if (!body || !u) return;
@@ -34,13 +32,14 @@ export function renderUsage(u) {
     return;
   }
   const cell = (r) => `${fmtTokens(r.tokens)}${r.costUsd !== null ? `<div class="sub">$${r.costUsd.toFixed(2)}</div>` : ''}`;
-  const row = (title, d, t, extra = '') => `<tr><td>${esc(title)}</td><td>${cell(d.today)}</td><td>${cell(d.week)}</td><td class="hide-sm">${t === undefined ? '' : trend(t)}</td><td class="hide-sm">${extra}</td></tr>`;
-  const limit = showAll ? 12 : 8;
-  const rows = u.projects.slice(0, limit).map((p) => row(p.title, p, p.trendPct, spark(p.daily))).join('');
-  body.innerHTML = `<table class="usage-table"><thead><tr><th>Project</th><th>Today</th><th>7 days</th><th class="hide-sm">vs prior week</th><th class="hide-sm">Last 7 days</th></tr></thead><tbody>${rows}${row('All projects', u.total, undefined, spark(u.dailyTotals.slice(7)))}</tbody></table>
-    <div class="usage-empty">Tokens are input + output + cache writes; cache reads are excluded.${u.projects.length > 8 ? ` <button class="btn ghost" id="usage-more">${showAll ? 'Show fewer' : `Show all ${Math.min(u.projects.length, 12)}`}</button>` : ''}</div>`;
-  const more = $('usage-more');
-  if (more) more.onclick = () => { showAll = !showAll; renderUsage(u); };
+  // "vs prior week" only once there is a prior week to compare against.
+  const hasTrend = u.projects.some((p) => p.trendPct !== null && p.trendPct !== undefined);
+  const trendCell = (t) => (hasTrend ? `<td class="hide-sm">${t === undefined ? '' : trend(t)}</td>` : '');
+  const row = (title, d, t, extra = '', cls = '') => `<tr class="${cls}"><td>${esc(title)}</td><td>${cell(d.today)}</td><td>${cell(d.week)}</td>${trendCell(t)}<td class="hide-sm">${extra}</td></tr>`;
+  // The card scrolls on its own, with the header and total row pinned, so list every project.
+  const rows = u.projects.map((p) => row(p.title, p, p.trendPct, spark(p.daily))).join('');
+  body.innerHTML = `<table class="usage-table"><thead><tr><th>Project</th><th>Today</th><th>7 days</th>${hasTrend ? '<th class="hide-sm">vs prior week</th>' : ''}<th class="hide-sm">Last 7 days</th></tr></thead><tbody>${rows}</tbody><tfoot>${row('All projects', u.total, undefined, spark(u.dailyTotals.slice(7)), 'total')}</tfoot></table>
+    <div class="usage-empty">Tokens are input + output + cache writes; cache reads are excluded.</div>`;
 }
 
 async function load() {

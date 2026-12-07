@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=13">
+  <link rel="stylesheet" href="/style.css?v=14">
 </head>
 <body>
   <div class="shell">
@@ -27,11 +27,11 @@
     </div>
     <div id="status-chips" class="chips"></div>
     <nav class="tabs" role="tablist" aria-label="Sections" aria-orientation="vertical">
-      <button class="tab" role="tab" data-tab="overview">Overview</button>
-      <button class="tab" role="tab" data-tab="ai">AI</button>
-      <button class="tab" role="tab" data-tab="agents">Agents</button>
-      <button class="tab" role="tab" data-tab="machine">Machine</button>
-      <button class="tab" role="tab" data-tab="storage">Storage</button>
+      <button class="tab" role="tab" data-tab="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview<i class="tdot"></i></button>
+      <button class="tab" role="tab" data-tab="ai"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>AI<i class="tdot"></i></button>
+      <button class="tab" role="tab" data-tab="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Agents<i class="tdot"></i></button>
+      <button class="tab" role="tab" data-tab="machine"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Machine<i class="tdot"></i></button>
+      <button class="tab" role="tab" data-tab="storage"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Storage<i class="tdot"></i></button>
     </nav>
     <div class="side-foot">
       <div id="live" class="live"><span class="dot"></span><span id="live-text">Connecting</span></div>
@@ -41,114 +41,166 @@
   </aside>
 
   <main class="content">
-    <!-- Overview -->
-    <section class="panel" id="tab-overview" role="tabpanel" data-panel="overview">
+    <!-- Overview: attention strip, hero metrics, compact limits + 24h activity, and a "now" column -->
+    <section class="panel ov" id="tab-overview" role="tabpanel" data-panel="overview">
+      <div id="attention" class="attention"></div>
       <section class="hero">
         <article class="card metric" id="m-cpu"></article>
         <article class="card metric" id="m-mem"></article>
         <article class="card metric" id="m-gpu"></article>
         <article class="card metric" id="m-disk"></article>
       </section>
-      <section class="card">
+      <section class="card ov-limits">
         <div class="card-head">
           <h2>AI limits</h2>
-          <a class="more" href="#ai" data-goto="ai">Details</a>
+          <span id="ov-limits-meta" class="muted"></span>
+          <a class="more" href="#ai" data-goto="ai">Details →</a>
         </div>
         <div id="limits-compact" class="limits-compact"></div>
       </section>
+      <section class="card ov-activity fill">
+        <div class="card-head">
+          <h2>Last 24 hours</h2>
+          <span class="legend"><i style="background:var(--cpu)"></i>CPU <i style="background:var(--mem)"></i>RAM <i class="area"></i>Agents</span>
+          <a class="more" href="#agents" data-goto="agents">Timeline →</a>
+        </div>
+        <div id="ov-activity" class="ov-chart"></div>
+      </section>
+      <aside class="ov-now">
+        <section class="card fill">
+          <div class="card-head">
+            <h2>Agents</h2>
+            <span id="ov-agents-meta" class="muted"></span>
+            <a class="more" href="#agents" data-goto="agents">All →</a>
+          </div>
+          <div id="ov-agents" class="ov-agents scroll"></div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>Runners</h2>
+            <span id="ov-runners-meta" class="muted"></span>
+            <a class="more" href="#machine" data-goto="machine">All →</a>
+          </div>
+          <div id="ov-runners" class="ov-runners"></div>
+        </section>
+      </aside>
     </section>
 
-    <!-- AI -->
-    <section class="panel" id="tab-ai" role="tabpanel" data-panel="ai">
-      <section class="card limits">
+    <!-- AI: dense limits table beside usage by project -->
+    <section class="panel ai" id="tab-ai" role="tabpanel" data-panel="ai">
+      <section class="card limits fill">
         <div class="card-head">
           <h2>AI limits</h2>
           <span id="limits-meta" class="muted"></span>
           <button id="btn-refresh-limits" class="btn ghost">Refresh</button>
         </div>
-        <div id="limits-grid" class="limits-grid"></div>
+        <div class="scroll">
+          <div id="limits-grid" class="limits-table"></div>
+        </div>
       </section>
-      <section class="card usage">
+      <section class="card usage fill">
         <div class="card-head">
           <h2>Usage by project</h2>
           <span id="usage-meta" class="muted"></span>
         </div>
-        <div id="usage-body"></div>
+        <div id="usage-body" class="scroll"></div>
       </section>
     </section>
 
-    <!-- Agents -->
-    <section class="panel" id="tab-agents" role="tabpanel" data-panel="agents">
-      <article class="card">
-        <div class="card-head">
-          <h2>T3 Code</h2>
-          <span id="t3-meta" class="muted"></span>
-        </div>
-        <div id="agents" class="agents"></div>
-      </article>
-      <section class="card timeline" id="timeline">
+    <!-- Agents: KPI strip, timeline, and the running T3 agents -->
+    <section class="panel agents-tab" id="tab-agents" role="tabpanel" data-panel="agents">
+      <section class="card timeline fill" id="timeline">
         <div class="card-head">
           <h2>Agent timeline</h2>
+          <span class="legend"><i style="background:var(--ok)"></i>Finished <i style="background:var(--cpu)"></i>Running <i style="background:var(--warn)"></i>Waiting <i style="background:var(--bad)"></i>Failed</span>
           <span class="tl-ranges">
             <button class="btn ghost tl-range active" data-range="24h">24h</button>
             <button class="btn ghost tl-range" data-range="7d">7d</button>
           </span>
         </div>
-        <div id="tl-stats" class="tl-stats muted"></div>
+        <div id="tl-stats" class="kpis"></div>
         <div id="tl-body" class="tl-body"></div>
+        <div id="tl-load" class="tl-load"></div>
         <div id="tl-tip" class="tl-tip hidden"></div>
       </section>
+      <article class="card fill">
+        <div class="card-head">
+          <h2>T3 Code</h2>
+          <span id="t3-meta" class="muted"></span>
+        </div>
+        <div id="agents" class="agents scroll"></div>
+      </article>
     </section>
 
-    <!-- Machine -->
-    <section class="panel cols" id="tab-machine" role="tabpanel" data-panel="machine">
+    <!-- Machine: runners + processes on the left, worktrees full height on the right -->
+    <section class="panel machine" id="tab-machine" role="tabpanel" data-panel="machine">
       <article class="card">
         <div class="card-head">
           <h2>GitHub runners</h2>
           <span id="runners-meta" class="muted"></span>
         </div>
         <div id="runners-alerts"></div>
-        <div id="runners-grid" class="runners-grid"></div>
-        <div class="sub-head">
-          <h3>Top processes</h3>
+        <div id="runners-grid" class="runners-list"></div>
+      </article>
+      <article class="card fill">
+        <div class="card-head">
+          <h2>Top processes</h2>
           <div class="seg">
             <button id="tab-cpu" class="active">CPU</button>
             <button id="tab-mem">RAM</button>
           </div>
         </div>
-        <div id="procs" class="procs"></div>
+        <div id="procs" class="procs scroll"></div>
       </article>
-      <article class="card" id="worktrees-card">
+      <article class="card fill wt-card" id="worktrees-card">
         <div class="card-head">
           <h2>Worktrees</h2>
           <span id="wt-meta" class="muted"></span>
         </div>
-        <div id="wt-table" class="wt-table"></div>
+        <div id="wt-table" class="wt-table scroll"></div>
         <div id="wt-orphans"></div>
       </article>
     </section>
 
-    <!-- Storage -->
-    <section class="panel" id="tab-storage" role="tabpanel" data-panel="storage">
+    <!-- Storage: disks, directories and Docker on the left; disk trend, drive health and cleanup on the right -->
+    <section class="panel storage" id="tab-storage" role="tabpanel" data-panel="storage">
+      <div class="storage-main">
       <article class="card">
         <div class="card-head">
           <h2>Storage</h2>
           <span id="storage-meta" class="muted"></span>
-          <div class="btns">
-            <button id="btn-refresh-storage" class="btn ghost">Rescan</button>
-            <button id="btn-dry-cleanup" class="btn ghost">Dry run</button>
-            <button id="btn-run-cleanup" class="btn primary">Clean</button>
-          </div>
+          <button id="btn-refresh-storage" class="btn ghost">Rescan</button>
         </div>
-        <div id="cleanup-banner" class="banner hidden"></div>
-        <div class="storage-cols">
-          <div>
-            <div id="dirs" class="dirs"></div>
-            <div id="smart" class="smart"></div>
-          </div>
-          <div id="docker" class="docker"></div>
-        </div>
+        <div id="fs-list" class="fs-list"></div>
+        <div class="sub-head"><h3>Largest directories</h3></div>
+        <div id="dirs" class="dirs"></div>
       </article>
+      <article class="card">
+        <div class="card-head"><h2>Docker</h2><span id="docker-meta" class="muted"></span></div>
+        <div id="docker" class="docker"></div>
+      </article>
+      </div>
+      <div class="storage-side" id="storage-side">
+        <article class="card fill disk-trend-card">
+          <div class="card-head"><h2>Root disk, last 7 days</h2><span id="disk-trend-meta" class="muted"></span></div>
+          <div id="disk-trend" class="ov-chart"></div>
+        </article>
+        <article class="card">
+          <div class="card-head"><h2>Drive health</h2></div>
+          <div id="smart" class="smart"></div>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <h2>Cleanup</h2>
+            <div class="btns">
+              <button id="btn-dry-cleanup" class="btn ghost">Dry run</button>
+              <button id="btn-run-cleanup" class="btn danger">Clean</button>
+            </div>
+          </div>
+          <p class="muted small">Clears stale caches, temp files and idle runner checkouts. Never touches busy runners or Docker volumes. Dry run first to see what would go.</p>
+          <div id="cleanup-banner" class="banner hidden"></div>
+        </article>
+      </div>
     </section>
   </main>
   </div>
@@ -202,14 +254,14 @@
     </div>
   </dialog>
 
-  <script type="module" src="/app.js?v=13"></script>
+  <script type="module" src="/app.js?v=14"></script>
   <script type="module" src="/alerts.js?v=11"></script>
-  <script type="module" src="/forecast.js?v=1"></script>
-  <script type="module" src="/worktrees.js?v=1"></script>
-  <script type="module" src="/timeline.js?v=1"></script>
+  <script type="module" src="/forecast.js?v=2"></script>
+  <script type="module" src="/worktrees.js?v=3"></script>
+  <script type="module" src="/timeline.js?v=3"></script>
   <script type="module" src="/history.js?v=1"></script>
-  <script type="module" src="/actions.js?v=1"></script>
-  <script type="module" src="/usage.js?v=2"></script>
-  <script type="module" src="/tabs.js?v=1"></script>
+  <script type="module" src="/actions.js?v=3"></script>
+  <script type="module" src="/usage.js?v=3"></script>
+  <script type="module" src="/tabs.js?v=3"></script>
 </body>
 </html>

@@ -161,7 +161,7 @@ function mountHero(coreCount, gpuAvailable, hasNvme) {
 
   const diskCard = $('m-disk');
   diskCard.innerHTML = `
-    <div class="label"><span>Disk · SSD /</span><span class="temp" data-r="procs"></span></div>
+    <div class="label"><span>Disk</span><span class="temp" data-r="procs"></span></div>
     <div class="value num"><span data-r="val">–</span><small data-r="sub"></small></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 auto">
       <div class="barrow"><span>SSD /</span><div class="bar"><span class="bar-fill" data-r="rootBar"></span></div><span class="num" data-r="rootFree"></span></div>
@@ -312,14 +312,44 @@ function miniBar(pct, label, short) {
   return `<span class="mb" title="${esc(label)}"><em>${short}</em><span class="bar"><span style="width:${v}%;background:${c}"></span></span><b class="num">${ok ? `${Math.round(v)}%` : '–'}</b></span>`;
 }
 
+const isErr = (a) => a.status === 'error' || (!a.updatedAt && a.note && !Number.isFinite(a.weeklyUsedPct) && !Number.isFinite(a.sessionUsedPct));
+const errLabel = (a) => (/sign|verif/i.test(a.note || '') ? 'needs sign-in' : a.status === 'error' ? 'error' : 'unavailable');
+// The window that is holding the account back, for "resets in …" hints.
+const cappedReset = (a) => resetIn((a.sessionUsedPct ?? 0) >= 100 ? a.sessionResetsAt : a.weeklyResetsAt);
+const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 // One-line account summary for the Overview tab.
 function compactLimit(a) {
   const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>`;
   if (a.status === 'untracked') return `<div class="cl untracked">${name}<span class="cl-note">no limits</span></div>`;
-  if (a.status === 'error' || (!a.updatedAt && a.note && !Number.isFinite(a.weeklyUsedPct) && !Number.isFinite(a.sessionUsedPct))) {
-    return `<div class="cl err" title="${esc(a.note || '')}">${name}<span class="cl-note bad">${a.status === 'error' ? 'error' : 'unavailable'}</span></div>`;
-  }
-  return `<div class="cl ${a.limitReached ? 'capped' : ''}">${name}${miniBar(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h')}${miniBar(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk')}</div>`;
+  if (isErr(a)) return `<div class="cl err" title="${esc(a.note || '')}">${name}<span class="cl-note warn">${errLabel(a)}</span></div>`;
+  if (!Number.isFinite(a.sessionUsedPct) && !Number.isFinite(a.weeklyUsedPct)) return `<div class="cl err">${name}<span class="cl-note">checking…</span></div>`;
+  // The reset time for a capped account is in the attention strip and the row tooltip.
+  const tip = a.limitReached ? ` title="${esc(`At limit · ${cappedReset(a)}`)}"` : '';
+  return `<div class="cl ${a.limitReached ? 'capped' : ''}"${tip}><span class="cl-n">${name}</span>${miniBar(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h')}${miniBar(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk')}</div>`;
+}
+
+// One window (5-hour / weekly) cell of the AI limits table.
+function limitWin(pct, label, resetIso) {
+  const ok = Number.isFinite(pct);
+  const v = ok ? Math.max(0, Math.min(100, pct)) : 0;
+  const c = level(v) || C.ok;
+  return `<div class="lw"><div class="lw-top"><em>${esc(label)}</em><b class="num" style="${ok && v >= 70 ? `color:${c}` : ''}">${ok ? `${Math.round(pct)}%` : '–'}</b></div>${bar(v, ok ? c : '#3a4152')}<small>${esc(ok ? resetIn(resetIso) || '' : '')}</small></div>`;
+}
+
+function limitRow(a) {
+  let tag = '<span class="tag">checking</span>';
+  if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
+  else if (a.status === 'ok') tag = `<span class="tag ok">${esc(a.plan || 'ok')}</span>`;
+  else if (a.stale && a.updatedAt) tag = '<span class="tag warn">cached</span>';
+  else if (a.status === 'rate-limited') tag = '<span class="tag warn">stale</span>';
+  else if (a.status === 'error') tag = '<span class="tag bad">error</span>';
+  else if (a.status === 'untracked') tag = '<span class="tag">no limits</span>';
+  const name = `<div class="lt-name">${pdot(a)}<span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>`;
+  if (a.status === 'untracked') return `<div class="lt-row muted-row">${name}<div class="lt-note muted">${esc(a.provider)} has no usage-limit API to read</div></div>`;
+  if (isErr(a)) return `<div class="lt-row err">${name}<div class="lt-note">${esc(a.note || 'Unavailable')}</div></div>`;
+  const note = a.note ? `<div class="lt-sub">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : '';
+  return `<div class="lt-row ${a.limitReached ? 'capped' : ''}">${name}${limitWin(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt)}${limitWin(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt)}${note}</div>`;
 }
 
 function renderLimits(l, force = false) {
@@ -327,28 +357,15 @@ function renderLimits(l, force = false) {
   if (!force && renderedRevs.limits === revs.limits) return;
   renderedRevs.limits = revs.limits;
 
-  setText($('limits-meta'), l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${new Date(l.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'waiting…');
-  $('limits-compact').innerHTML = l.accounts.map(compactLimit).join('');
-  $('limits-grid').innerHTML = l.accounts.map((a) => {
-    let tag = '<span class="tag">checking</span>';
-    if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
-    else if (a.status === 'ok') tag = `<span class="tag ok">${esc(a.plan || 'ok')}</span>`;
-    else if (a.stale && a.updatedAt) tag = '<span class="tag warn">cached</span>';
-    else if (a.status === 'rate-limited') tag = '<span class="tag warn">stale</span>';
-    else if (a.status === 'error') tag = '<span class="tag bad">error</span>';
-    else if (a.status === 'untracked') tag = '<span class="tag">no limits</span>';
-    if (a.status === 'untracked') {
-      return `<div class="limit untracked">
-      <div class="limit-top">${pdot(a)}<span class="name">${esc(a.label)}</span>${tag}</div>
-      <div class="note muted">${esc(a.provider)} has no usage-limit API to read</div>
-    </div>`;
-    }
-    return `<div class="limit ${a.limitReached ? 'capped' : ''}">
-      <div class="limit-top">${pdot(a)}<span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>
-      <div class="rings">${ring(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt)}${ring(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt)}</div>
-      ${a.note ? `<div class="note">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : ''}
-    </div>`;
-  }).join('');
+  const meta = l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${fmtClock(l.updatedAt)}` : 'waiting…';
+  setText($('limits-meta'), meta);
+  const capped = l.accounts.filter((a) => a.limitReached).length;
+  setText($('ov-limits-meta'), `${l.accounts.length} accounts${capped ? ` · ${capped} capped` : ''} · ${meta}`);
+  // Most pressing first: capped, then by the fuller window; errors and untracked last.
+  const rank = (a) => (a.limitReached ? 1000 : isErr(a) || a.status === 'untracked' ? -1 : Math.max(a.sessionUsedPct ?? 0, a.weeklyUsedPct ?? 0));
+  const sorted = [...l.accounts].sort((x, y) => rank(y) - rank(x));
+  $('limits-compact').innerHTML = sorted.map(compactLimit).join('');
+  $('limits-grid').innerHTML = sorted.map(limitRow).join('');
 }
 
 function renderRunners(rd, force = false) {
@@ -358,21 +375,33 @@ function renderRunners(rd, force = false) {
 
   const { runners, summary, alerts } = rd;
   setText($('runners-meta'), `${summary.busy} busy · ${summary.total - summary.busy} idle · _work ${fmtBytes(summary.totalWorkBytes)}`);
+  setText($('ov-runners-meta'), `${summary.busy}/${summary.total} busy`);
   $('runners-alerts').innerHTML = alerts.map((a) => `<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`).join('');
-  if (!runners.length) { $('runners-grid').innerHTML = '<div class="empty">No runners found</div>'; return; }
+  if (!runners.length) {
+    $('runners-grid').innerHTML = '<div class="empty">No runners found</div>';
+    $('ov-runners').innerHTML = '<div class="empty">No runners found</div>';
+    return;
+  }
+  const st = (r) => (!r.service.active ? 'down' : r.busy ? 'busy' : 'idle');
   $('runners-grid').innerHTML = runners.map((r) => {
-    const state = !r.service.active ? 'down' : r.busy ? 'busy' : 'idle';
+    const state = st(r);
     let job = '<span class="muted">No jobs yet</span>';
     if (r.busy && r.currentJob) job = esc(r.currentJob);
-    else if (r.lastJob) job = `${esc(r.lastJob.name)}`;
-    const last = !r.busy && r.lastJob
-      ? `<span class="${r.lastJob.result.toLowerCase() === 'succeeded' ? '' : 'fail'}">${esc(r.lastJob.result.toLowerCase())} ${ago(r.lastJob.finishedAt)}</span>`
-      : '<span></span>';
-    return `<div class="runner ${state}">
-      <div class="r1"><b>${esc(r.name)}</b><span class="state">${state}</span></div>
-      <div class="job" title="${esc(r.currentJob || r.lastJob?.name || '')}">${job}</div>
-      <div class="meta">${last}<span>${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · <span class="fail">${r.service.nRestarts} restarts</span>` : ''}</span></div>
+    else if (r.lastJob) job = esc(r.lastJob.name);
+    const res = r.lastJob?.result?.toLowerCase();
+    const last = r.busy ? '<span class="rl-res busy">running</span>'
+      : r.lastJob ? `<span class="rl-res ${res === 'succeeded' ? 'ok' : 'fail'}" title="${esc(r.lastJob.result)}">${res === 'succeeded' ? '✓' : '✕'} ${ago(r.lastJob.finishedAt)}</span>` : '<span></span>';
+    return `<div class="rl ${state}">
+      <span class="rl-dot"></span><b>${esc(r.name)}</b>
+      <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || '')}">${job}</span>
+      ${last}
+      <span class="num muted">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · <span class="fail">${r.service.nRestarts}↻</span>` : ''}</span>
     </div>`;
+  }).join('');
+  $('ov-runners').innerHTML = runners.map((r) => {
+    const state = st(r);
+    const job = r.busy && r.currentJob ? r.currentJob : state;
+    return `<div class="or ${state}" title="${esc(`${r.name}: ${r.busy ? r.currentJob || 'busy' : state}`)}"><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(job)}</span></div>`;
   }).join('');
 }
 
@@ -398,6 +427,15 @@ function renderT3(t3, force = false) {
     : '<div class="empty">No agents running</div>';
   const stuck = (t3.health?.stuck || []).map((r) => `<div class="health-row"><span class="badge-health" title="No T3 activity for ${r.idleMin} minutes">Stuck ${r.idleMin}m</span> ${esc([r.project, r.title].filter(Boolean).join(' · '))}</div>`).join('');
   $('agents').innerHTML = stuck + agents;
+
+  setText($('ov-agents-meta'), `${t3.agents.length} running`);
+  $('ov-agents').innerHTML = (stuck + (t3.agents.length
+    ? t3.agents.map((a) => `<div class="oa">
+        <span class="who">${pdot(a)}${esc(a.account || a.provider)}${healthBadge(a)}</span>
+        <span class="n num">${a.cpuPct.toFixed(0)}%</span>
+        <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace.split(' / ')[0] || a.workspace)}${a.model ? ` · ${esc(a.model.replace(/^claude-/, ''))}` : ''}</span>
+      </div>`).join('')
+    : '<div class="empty">No agents running</div>'));
 }
 
 function renderProcs(force = false) {
@@ -405,7 +443,7 @@ function renderProcs(force = false) {
   if (!force && renderedRevs.processes === revs.processes) return;
   renderedRevs.processes = revs.processes;
 
-  const list = (procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem).slice(0, 6);
+  const list = (procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem).slice(0, 15);
   $('procs').innerHTML = list.map((p) => `<div class="proc">
       <span class="pn" title="${esc(p.cmd)}">${esc(p.comm)}<span>${p.pid}</span></span>
       <span class="n num">${p.cpuPct.toFixed(1)}%</span>
@@ -416,14 +454,23 @@ function renderProcs(force = false) {
 function renderSmart(sm) {
   const el = $('smart');
   if (!sm || sm.state === 'pending') { el.innerHTML = ''; return; }
-  if (sm.state !== 'ok') { el.innerHTML = `<div class="docker-title">Drive health</div><div class="empty">${esc(sm.hint || 'Unavailable')}</div>`; return; }
+  if (sm.state !== 'ok') { el.innerHTML = `<div class="empty small">${esc(sm.hint || 'Unavailable')}</div>`; return; }
   const rate = (d) => (d.writeBytesPerDay == null ? '' : ` · ${fmtBytes(d.writeBytesPerDay)}/day`);
-  el.innerHTML = '<div class="docker-title">Drive health</div>' + sm.drives.map((d) => {
+  el.innerHTML = sm.drives.map((d) => {
     const wear = d.percentUsed;
     const bad = d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0;
     const errs = d.kind === 'nvme' ? `${d.mediaErrors ?? 0} media errors` : `${d.reallocated ?? 0} reallocated`;
     return `<div class="dir"><div class="dh"><span>${esc(d.model || d.device)}</span><span class="num">${bad ? 'Attention' : wear == null ? 'OK' : `${wear}% worn`}</span></div>${wear == null ? '' : bar(wear, bad ? C.bad : level(wear) || C.gpu)}<div class="s muted">${d.availableSpare == null ? '' : `${d.availableSpare}% spare · `}${d.bytesWritten == null ? '' : `${fmtBytes(d.bytesWritten)} written${rate(d)} · `}${d.powerOnHours ?? '?'} h · ${esc(errs)}</div></div>`;
   }).join('');
+}
+
+// Real disks only (no tmpfs or EFI), with the same bars as the hero card.
+function renderFilesystems(list) {
+  const fs = (list || []).filter((f) => f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
+  $('fs-list').innerHTML = fs.map((f) => `<div class="fs">
+      <div class="dh"><span><b>${esc(f.mount)}</b> <span class="faint">${esc(f.filesystem.replace('/dev/', ''))}</span></span><span class="num">${fmtBytes(f.availBytes)} free of ${fmtBytes(f.totalBytes)}</span></div>
+      ${bar(f.usedPct, level(f.usedPct) || C.disk)}
+    </div>`).join('') || '<div class="empty">No disks found</div>';
 }
 
 function renderStorage(storage, docker, force = false) {
@@ -434,7 +481,8 @@ function renderStorage(storage, docker, force = false) {
     renderedRevs.storage = revs.storage;
     setText($('storage-meta'), storage.scanning ? 'scanning…' : '');
     renderSmart(storage.smart);
-    const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 8);
+    renderFilesystems(storage.filesystems);
+    const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 14);
     const max = Math.max(1, ...dirs.map((d) => d.bytes));
     $('dirs').innerHTML = dirs.length
       ? dirs.map((d) => `<div class="dir"><div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num">${fmtBytes(d.bytes)}</span></div>${bar((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}</div>`).join('')
@@ -443,11 +491,60 @@ function renderStorage(storage, docker, force = false) {
 
   if (dockerChanged) {
     renderedRevs.docker = revs.docker;
-    if (!docker?.available) { $('docker').innerHTML = '<div class="docker-title">Docker unavailable</div>'; return; }
+    if (!docker?.available) { setText($('docker-meta'), 'unavailable'); $('docker').innerHTML = '<div class="empty small">Docker is not reachable</div>'; return; }
+    setText($('docker-meta'), `${docker.running} running`);
     const names = { Images: 'Images', Containers: 'Containers', 'Local Volumes': 'Volumes', 'Build Cache': 'Build cache' };
-    $('docker').innerHTML = `<div class="docker-title">Docker · ${docker.running} running</div>` +
-      (docker.df || []).map((r) => `<div class="dk"><div class="k">${esc(names[r.type] || r.type)}</div><div class="v">${esc(r.size)}</div><div class="s">${r.totalCount} · ${esc(String(r.reclaimable).replace(/\s*\(.*\)/, ''))} reclaimable</div></div>`).join('');
+    $('docker').innerHTML = (docker.df || []).map((r) => `<div class="dk"><div class="k">${esc(names[r.type] || r.type)}</div><div class="v">${esc(r.size)}</div><div class="s">${r.totalCount} · ${esc(String(r.reclaimable).replace(/\s*\(.*\)/, ''))} reclaimable</div></div>`).join('');
   }
+}
+
+// Things worth a look, worst first. Each links to the tab that explains it.
+function attentionItems(s) {
+  const out = [];
+  const add = (sev, tab, text) => out.push({ sev, tab, text });
+  const acc = s.limits?.accounts || [];
+  for (const a of acc.filter((x) => x.limitReached)) add('bad', 'ai', `${a.label} at limit · ${cappedReset(a)}`);
+  const errs = acc.filter(isErr);
+  if (errs.length === 1) add('warn', 'ai', `${errs[0].label} ${errLabel(errs[0])}`);
+  else if (errs.length) {
+    const same = errs.every((a) => errLabel(a) === errLabel(errs[0]));
+    const plural = { 'needs sign-in': 'need sign-in', error: 'erroring', unavailable: 'unavailable' };
+    add('warn', 'ai', `${errs.length} AI accounts ${same ? plural[errLabel(errs[0])] : 'need attention'}`);
+  }
+  const hot = acc.filter((a) => !a.limitReached && !isErr(a) && Math.max(a.sessionUsedPct ?? 0, a.weeklyUsedPct ?? 0) >= 90);
+  if (hot.length === 1) add('warn', 'ai', `${hot[0].label} above 90%`);
+  else if (hot.length) add('warn', 'ai', `${hot.length} AI accounts above 90%`);
+  for (const a of s.runners?.alerts || []) add(a.severity === 'error' ? 'bad' : 'warn', 'machine', a.message);
+  const down = (s.runners?.runners || []).filter((r) => !r.service.active);
+  if (down.length) add('bad', 'machine', `${down.length} runner${down.length > 1 ? 's' : ''} down`);
+  if (!s.t3.service.active) add('bad', 'agents', 'T3 Code is not running');
+  const stuck = s.t3.health?.stuck || [];
+  if (stuck.length) add('warn', 'agents', `${stuck.length} agent${stuck.length > 1 ? 's' : ''} look stuck`);
+  const sick = s.t3.agents.filter((a) => a.health?.issues?.length);
+  if (sick.length) add('warn', 'agents', `${sick.length} agent${sick.length > 1 ? 's' : ''} using a lot of CPU or memory`);
+  for (const f of s.storage.filesystems.filter((x) => x.filesystem.startsWith('/dev/') && x.usedPct >= 85)) {
+    add(f.usedPct >= 95 ? 'bad' : 'warn', 'storage', `${f.mount} ${f.usedPct.toFixed(0)}% full`);
+  }
+  const drives = s.storage.smart?.drives || [];
+  if (drives.some((d) => d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0)) add('bad', 'storage', 'A drive reports health problems');
+  if (s.system.memory.usedPct >= 90) add('warn', 'overview', `Memory ${s.system.memory.usedPct.toFixed(0)}% used`);
+  return out.sort((a, b) => (a.sev === b.sev ? 0 : a.sev === 'bad' ? -1 : 1));
+}
+
+let lastAttentionKey = '';
+function renderAttention(s) {
+  const items = attentionItems(s);
+  const key = `${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
+  if (key === lastAttentionKey) return;
+  lastAttentionKey = key;
+  $('attention').innerHTML = items.length
+    ? items.map((i) => `<a class="att ${i.sev}" href="#${i.tab}" data-goto="${i.tab}"><i></i>${esc(i.text)}</a>`).join('')
+    : '<span class="att ok"><i></i>All clear: nothing needs you right now</span>';
+  // Status dot on each sidebar tab: the worst item that points at it.
+  const worst = {};
+  for (const i of items) if (worst[i.tab] !== 'bad') worst[i.tab] = i.sev;
+  if (items.length) worst.overview = items[0].sev;
+  for (const t of document.querySelectorAll('.tab')) t.dataset.sev = worst[t.dataset.tab] || '';
 }
 
 function renderChips(s) {
@@ -474,10 +571,11 @@ function renderNow() {
   if (!snap) return;
   const s = snap;
   const h = s.system.host;
-  const hostSub = `${h.hostname} · ${h.ips.map((i) => i.address).join(', ') || 'localhost'} · up ${fmtUptime(h.uptimeSec)}`;
+  const hostSub = `${h.hostname} · up ${fmtUptime(h.uptimeSec)}`;
   if (hostSub !== lastHostSub) {
     lastHostSub = hostSub;
     $('host-sub').textContent = hostSub;
+    $('host-sub').title = h.ips.map((i) => i.address).join(', ') || 'localhost';
   }
 
   // Refresh relative timestamps ("resets in 2h", "4m ago") once every 30s without rebuilding every 2s
@@ -486,6 +584,7 @@ function renderNow() {
   lastTimeBucket = timeBucket;
 
   renderChips(s);
+  renderAttention(s);
   renderHero(s);
   renderLimits(s.limits, timeTick);
   renderRunners(s.runners, timeTick);

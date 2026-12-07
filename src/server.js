@@ -72,8 +72,8 @@ function sectionPayloadForDiff(snapshot, key) {
     // The dashboard only renders the top 6 processes; cap SSE ticks at 8 while /api/stats keeps all 15.
     return {
       totalCount: snapshot.processes.totalCount,
-      topCpu: snapshot.processes.topCpu.slice(0, 8),
-      topMem: snapshot.processes.topMem.slice(0, 8),
+      topCpu: snapshot.processes.topCpu.slice(0, 15),
+      topMem: snapshot.processes.topMem.slice(0, 15),
     };
   }
   return snapshot[key];

@@ -15,13 +15,14 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
 - **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
-- **Usage by project:** Claude tokens per T3 project for today, 7 and 30 days, with a weekly trend and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude's session logs (`<claude home>/projects/*.jsonl`) and maps each message's working directory to a T3 project, worktrees included. Codex and other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
+- **Usage by project:** Claude tokens per T3 project for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude's session logs (`<claude home>/projects/*.jsonl`) and maps each message's working directory to a T3 project, worktrees included. Codex and other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
 - **Docker:** container counts, health and `docker system df`.
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
 - **History:** CPU, RAM, GPU, disk and I/O trends over 1h to 30d. Click a CPU, Memory, GPU or Disk card for the detail view and range picker.
 - **Alerts:** Web Push to your phone or desktop, with per-device categories.
+- **Layout:** a sidebar with status pills and five tabs (Overview, AI, Agents, Machine, Storage). Each tab fits one laptop screen; long lists scroll inside their card. Overview leads with an attention strip of anything that needs you.
 - Live updates over Server-Sent Events, installable as a PWA.
 
 ## Requirements
