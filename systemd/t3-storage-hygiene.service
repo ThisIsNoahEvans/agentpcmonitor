@@ -1,0 +1,6 @@
+[Unit]
+Description=Safe T3 Code storage hygiene cleanup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/noah/.t3/projects/agentpcmonitor/scripts/storage-hygiene.py
