@@ -10,10 +10,12 @@ export const CATEGORIES = [
   { id: 'limits', label: 'AI limits', hint: 'Nearly used up, reached, available again, sign-in problems' },
   { id: 'runners', label: 'GitHub runners', hint: 'Failed jobs, runner down, offline or restarting' },
   { id: 'system', label: 'System', hint: 'Memory, load, temperatures, T3 Code down, restarts' },
-  { id: 'storage', label: 'Storage', hint: 'Disks filling up' },
+  { id: 'storage', label: 'Storage', hint: 'Disks filling up, drive wear and SMART errors' },
   { id: 'docker', label: 'Docker', hint: 'Unhealthy or crash-looping containers, daemon down' },
   { id: 'digest', label: 'Daily digest', hint: 'One summary of the last 24 hours', optIn: true },
 ];
+
+import { smartConditions } from './smartRules.js';
 
 const pct = (v) => `${Math.round(v)}%`;
 const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
@@ -179,6 +181,7 @@ export function evaluateConditions(snapshot, context = {}) {
   const out = [];
   systemConditions(snapshot, out);
   storageConditions(snapshot, out);
+  smartConditions(snapshot, out);
   limitConditions(snapshot, out);
   runnerConditions(snapshot, out);
   dockerConditions(snapshot, out, context);

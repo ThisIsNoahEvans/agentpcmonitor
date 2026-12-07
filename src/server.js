@@ -12,6 +12,7 @@ import { collectProcesses } from './collectors/processes.js';
 import { scanProcesses } from './collectors/procScan.js';
 import { getProviderAccounts } from './collectors/providers.js';
 import { collectRunners, getDiscoveredRunnerUnits, invalidateRunnerWorkSizes } from './collectors/runners.js';
+import { collectSmart } from './collectors/smart.js';
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup, setOnCleanupHook } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
 import { queryUserUnits } from './collectors/systemdUnits.js';
@@ -57,6 +58,7 @@ function sectionPayloadForDiff(snapshot, key) {
       breakdown: snapshot.storage.breakdown,
       breakdownUpdatedAt: snapshot.storage.breakdownUpdatedAt,
       scanning: snapshot.storage.scanning,
+      smart: snapshot.storage.smart,
     };
   }
   if (key === 'processes') {
@@ -143,6 +145,7 @@ async function sampleOnce({ forceActive = false } = {}) {
     const ts = Date.now();
     if (active) lastActiveSampleAt = ts;
 
+    storage.smart = collectSmart();
     const rootFs = storage.filesystems.find((f) => f.mount === '/') || null;
     const cpuTempC = extractCpuTemp(hardware.sensors);
 

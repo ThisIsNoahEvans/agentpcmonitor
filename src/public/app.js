@@ -395,6 +395,19 @@ function renderProcs(force = false) {
     </div>`).join('') || '<div class="empty">No data</div>';
 }
 
+function renderSmart(sm) {
+  const el = $('smart');
+  if (!sm || sm.state === 'pending') { el.innerHTML = ''; return; }
+  if (sm.state !== 'ok') { el.innerHTML = `<div class="docker-title">Drive health</div><div class="empty">${esc(sm.hint || 'Unavailable')}</div>`; return; }
+  const rate = (d) => (d.writeBytesPerDay == null ? '' : ` · ${fmtBytes(d.writeBytesPerDay)}/day`);
+  el.innerHTML = '<div class="docker-title">Drive health</div>' + sm.drives.map((d) => {
+    const wear = d.percentUsed;
+    const bad = d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0;
+    const errs = d.kind === 'nvme' ? `${d.mediaErrors ?? 0} media errors` : `${d.reallocated ?? 0} reallocated`;
+    return `<div class="dir"><div class="dh"><span>${esc(d.model || d.device)}</span><span class="num">${bad ? 'Attention' : wear == null ? 'OK' : `${wear}% worn`}</span></div>${wear == null ? '' : bar(wear, bad ? C.bad : level(wear) || C.gpu)}<div class="s muted">${d.availableSpare == null ? '' : `${d.availableSpare}% spare · `}${d.bytesWritten == null ? '' : `${fmtBytes(d.bytesWritten)} written${rate(d)} · `}${d.powerOnHours ?? '?'} h · ${esc(errs)}</div></div>`;
+  }).join('');
+}
+
 function renderStorage(storage, docker, force = false) {
   const storageChanged = force || renderedRevs.storage !== revs.storage;
   const dockerChanged = force || renderedRevs.docker !== revs.docker;
@@ -402,6 +415,7 @@ function renderStorage(storage, docker, force = false) {
   if (storageChanged) {
     renderedRevs.storage = revs.storage;
     setText($('storage-meta'), storage.scanning ? 'scanning…' : '');
+    renderSmart(storage.smart);
     const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 8);
     const max = Math.max(1, ...dirs.map((d) => d.bytes));
     $('dirs').innerHTML = dirs.length
