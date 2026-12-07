@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safe, idempotent storage hygiene for a T3 Code AI coding server.
+"""Safe, idempotent storage hygiene for a T3 Code + GitHub Runners server.
 
 Only removes clearly orphaned/stale temporary and cache files:
   1. Orphaned /var/tmp/t3-tmp/claude-1000/* dirs whose worktree no longer exists (>30m old)
@@ -7,11 +7,20 @@ Only removes clearly orphaned/stale temporary and cache files:
   3. Stale top-level /var/tmp/t3-tmp scratch/temp entries (>7d old, not active in ps)
   4. /var/tmp/go-cache when no `go` build process is running
   5. npm cache (~/.npm/_cacache) when no `npm` process is running
+  6. Idle GitHub Actions self-hosted runners (~/actions-runner/*/.runner):
+     - NEVER touches a runner while busy (Runner.Worker active in cmdline or cwd)
+     - NEVER touches .runner, .credentials*, bin/, externals/, config.sh, or today's _diag/
+     - Cleans _work/<repo>/ checkouts and _work/_temp/* when idle
+     - Cleans _work/_tool/* ONLY when root disk usage >= 80%
+     - Cleans _diag/*.log older than 14 days (never current day)
+     - Cleans ~/actions-runner/_dl/*.tar.gz strictly older than installed runner version
 """
 
 import argparse
+import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -19,11 +28,16 @@ from pathlib import Path
 
 HOME = Path.home()
 WORKTREES_ROOT = HOME / ".t3" / "worktrees"
+RUNNERS_ROOT = HOME / "actions-runner"
 T3_TMP = Path("/var/tmp/t3-tmp")
 CLAUDE_TMP = T3_TMP / "claude-1000"
 NODE_COMPILE_CACHE = T3_TMP / "node-compile-cache"
 GO_CACHE = Path("/var/tmp/go-cache")
 NPM_CACACHE = HOME / ".npm" / "_cacache"
+
+RUNNER_WORK_RESERVED = {"_actions", "_PipelineMapping", "_temp", "_tool", "_update"}
+TOOL_PRUNE_DISK_PCT = 80.0
+DIAG_RETENTION_DAYS = 14
 
 
 def dir_size(path: Path) -> int:
@@ -44,10 +58,15 @@ def dir_size(path: Path) -> int:
     return total
 
 
-def get_running_commands() -> list[str]:
+def get_running_processes() -> list[tuple[int, str]]:
     try:
-        out = subprocess.check_output(["ps", "-eo", "args="], text=True)
-        return [line.strip() for line in out.splitlines() if line.strip()]
+        out = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
+        procs = []
+        for line in out.splitlines():
+            m = re.match(r"^\s*(\d+)\s+(.*)$", line)
+            if m:
+                procs.append((int(m.group(1)), m.group(2).strip()))
+        return procs
     except Exception:
         return []
 
@@ -59,6 +78,56 @@ def has_process(cmds: list[str], needle: str) -> bool:
         if needle in line:
             return True
     return False
+
+
+def get_root_disk_used_pct() -> float:
+    try:
+        usage = shutil.disk_usage("/")
+        if usage.total > 0:
+            return (usage.used / usage.total) * 100.0
+    except OSError:
+        pass
+    return 0.0
+
+
+def parse_semver(ver: str) -> tuple[int, ...] | None:
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", ver)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def is_runner_busy(runner_dir: Path, procs: list[tuple[int, str]]) -> bool:
+    prefix = str(runner_dir.resolve()) + os.sep
+    work_prefix = str((runner_dir / "_work").resolve())
+    for pid, args in procs:
+        if "storage-hygiene.py" in args:
+            continue
+        if "Runner.Worker" in args and prefix in args:
+            return True
+        if work_prefix in args:
+            return True
+        if "Runner.Worker" in args:
+            try:
+                cwd = os.readlink(f"/proc/{pid}/cwd")
+                if cwd == str(runner_dir.resolve()) or cwd.startswith(prefix):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def get_installed_runner_version(runner_dir: Path) -> tuple[int, ...] | None:
+    deps_file = runner_dir / "bin" / "Runner.Listener.deps.json"
+    if deps_file.is_file():
+        try:
+            text = deps_file.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r'"Runner\.Listener/(\d+\.\d+\.\d+)"', text)
+            if m:
+                return parse_semver(m.group(1))
+        except OSError:
+            pass
+    return None
 
 
 def get_existing_encoded_worktrees() -> set[str]:
@@ -74,9 +143,152 @@ def get_existing_encoded_worktrees() -> set[str]:
     return encoded
 
 
+def clean_github_runners(
+    dry_run: bool,
+    now: float,
+    procs: list[tuple[int, str]],
+    actions: list[dict],
+) -> int:
+    if not RUNNERS_ROOT.is_dir():
+        return 0
+
+    freed = 0
+    root_pct = get_root_disk_used_pct()
+    disk_tight = root_pct >= TOOL_PRUNE_DISK_PCT
+    today_utc = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc).date()
+    today_local = datetime.datetime.fromtimestamp(now).date()
+    installed_versions: list[tuple[int, ...]] = []
+
+    for entry in sorted(RUNNERS_ROOT.iterdir()):
+        if not entry.is_dir() or entry.name.startswith("_"):
+            continue
+        runner_cfg = entry / ".runner"
+        if not runner_cfg.is_file():
+            continue
+
+        ver = get_installed_runner_version(entry)
+        if ver:
+            installed_versions.append(ver)
+
+        # NEVER touch a runner directory while it is busy
+        if is_runner_busy(entry, procs):
+            continue
+
+        work_dir = entry / "_work"
+        if work_dir.is_dir():
+            # 1. Clean _work/<repo>/ checkouts
+            for child in work_dir.iterdir():
+                if child.name in RUNNER_WORK_RESERVED:
+                    continue
+                sz = dir_size(child)
+                if sz == 0 and not child.exists():
+                    continue
+                if not dry_run:
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        try:
+                            child.unlink()
+                        except OSError:
+                            pass
+                freed += sz
+                actions.append({"category": "gh-runner-work", "path": str(child), "bytes": sz})
+
+            # 2. Clean _work/_temp/*
+            temp_dir = work_dir / "_temp"
+            if temp_dir.is_dir():
+                temp_freed = 0
+                for child in temp_dir.iterdir():
+                    sz = dir_size(child)
+                    if not dry_run:
+                        if child.is_dir() and not child.is_symlink():
+                            shutil.rmtree(child, ignore_errors=True)
+                        else:
+                            try:
+                                child.unlink()
+                            except OSError:
+                                pass
+                    temp_freed += sz
+                if temp_freed > 0:
+                    freed += temp_freed
+                    actions.append({"category": "gh-runner-temp", "path": str(temp_dir), "bytes": temp_freed})
+
+            # 3. Prune _work/_tool/* ONLY when root disk is tight (>= 80%)
+            tool_dir = work_dir / "_tool"
+            if disk_tight and tool_dir.is_dir():
+                tool_freed = 0
+                for child in tool_dir.iterdir():
+                    sz = dir_size(child)
+                    if not dry_run:
+                        if child.is_dir() and not child.is_symlink():
+                            shutil.rmtree(child, ignore_errors=True)
+                        else:
+                            try:
+                                child.unlink()
+                            except OSError:
+                                pass
+                    tool_freed += sz
+                if tool_freed > 0:
+                    freed += tool_freed
+                    actions.append({"category": "gh-runner-tool-cache", "path": str(tool_dir), "bytes": tool_freed})
+
+        # 4. Clean _diag logs older than 14 days (never current day)
+        diag_dir = entry / "_diag"
+        if diag_dir.is_dir():
+            diag_freed = 0
+            cutoff = now - (DIAG_RETENTION_DAYS * 86400)
+            for child in diag_dir.iterdir():
+                if not child.is_file() or not child.name.endswith(".log"):
+                    continue
+                try:
+                    st = child.lstat()
+                except OSError:
+                    continue
+                file_utc_date = datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.timezone.utc).date()
+                file_local_date = datetime.datetime.fromtimestamp(st.st_mtime).date()
+                if file_utc_date == today_utc or file_local_date == today_local:
+                    continue
+                if st.st_mtime >= cutoff:
+                    continue
+                if not dry_run:
+                    try:
+                        child.unlink()
+                    except OSError:
+                        pass
+                diag_freed += st.st_size
+            if diag_freed > 0:
+                freed += diag_freed
+                actions.append({"category": "gh-runner-diag", "path": str(diag_dir), "bytes": diag_freed})
+
+    # 5. Clean ~/actions-runner/_dl/*.tar.gz strictly older than the installed version
+    dl_dir = RUNNERS_ROOT / "_dl"
+    if dl_dir.is_dir() and installed_versions:
+        min_installed = min(installed_versions)
+        for tarball in dl_dir.glob("*.tar.gz"):
+            if not tarball.is_file():
+                continue
+            ver = parse_semver(tarball.name)
+            if not ver or ver >= min_installed:
+                continue
+            try:
+                sz = tarball.lstat().st_size
+            except OSError:
+                continue
+            if not dry_run:
+                try:
+                    tarball.unlink()
+                except OSError:
+                    pass
+            freed += sz
+            actions.append({"category": "gh-runner-dl", "path": str(tarball), "bytes": sz})
+
+    return freed
+
+
 def run_hygiene(dry_run: bool = False) -> dict:
     now = time.time()
-    cmds = get_running_commands()
+    procs = get_running_processes()
+    cmds = [args for _, args in procs]
     existing_wts = get_existing_encoded_worktrees()
     actions = []
     total_freed = 0
@@ -188,6 +400,9 @@ def run_hygiene(dry_run: bool = False) -> dict:
             total_freed += sz
             actions.append({"category": "npm-cache", "path": str(NPM_CACACHE), "bytes": sz})
 
+    # 6. Idle GitHub Actions self-hosted runners
+    total_freed += clean_github_runners(dry_run, now, procs, actions)
+
     return {
         "dryRun": dry_run,
         "freedBytes": total_freed,
@@ -199,7 +414,7 @@ def run_hygiene(dry_run: bool = False) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Safe storage hygiene for T3 Code server")
+    parser = argparse.ArgumentParser(description="Safe storage hygiene for T3 Code + GitHub Runners server")
     parser.add_argument("--dry-run", action="store_true", help="Report what would be cleaned without deleting")
     parser.add_argument("--json", action="store_true", help="Output JSON summary")
     args = parser.parse_args()
