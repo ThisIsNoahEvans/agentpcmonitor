@@ -15,6 +15,7 @@ import { collectRunners, getDiscoveredRunnerUnits, invalidateRunnerWorkSizes } f
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup, setOnCleanupHook } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
 import { queryUserUnits } from './collectors/systemdUnits.js';
+import { annotateAgentHealth } from './collectors/agentHealth.js';
 import { collectT3 } from './collectors/t3.js';
 import { collectWorktrees } from './collectors/worktrees.js';
 import { getTimeline, recordLoad } from './collectors/timeline.js';
@@ -136,6 +137,7 @@ async function sampleOnce({ forceActive = false } = {}) {
       collectProcesses(15, { procScan, skipScan: !active }),
       collectStorage({ active }),
     ]);
+    await annotateAgentHealth(t3, { active });
     const limits = collectProviderLimits();
 
     const ts = Date.now();
