@@ -56,6 +56,27 @@ const accountState = new Map();
 let lastRefreshAt = 0;
 let refreshInFlight = null;
 
+// Per-account 429 backoff: 5m, 10m, 20m … capped at 60m, so we stop adding to
+// the request pressure on a token that is already being throttled.
+const backoff = new Map(); // id -> { failures, nextAt }
+const BACKOFF_BASE_MS = 5 * 60 * 1000;
+const BACKOFF_MAX_MS = 60 * 60 * 1000;
+
+// Persist last-known good values so a service restart doesn't blank the cards.
+const STATE_FILE = path.join(HOME, '.cache', 'agentpcmonitor', 'limits-state.json');
+try {
+  const saved = JSON.parse(await fs.readFile(STATE_FILE, 'utf8'));
+  for (const v of Object.values(saved)) if (v?.id && v.updatedAt) accountState.set(v.id, { ...v, stale: true });
+} catch {}
+async function saveState() {
+  const good = {};
+  for (const [id, v] of accountState) if (v.updatedAt) good[id] = v;
+  try {
+    await fs.mkdir(path.dirname(STATE_FILE), { recursive: true });
+    await fs.writeFile(STATE_FILE, JSON.stringify(good));
+  } catch {}
+}
+
 function toIso(ts) {
   if (ts == null) return null;
   if (typeof ts === 'string') return ts;
@@ -199,6 +220,8 @@ async function fetchAntigravity(acc) {
 
 async function pollAccount(acc) {
   const prev = accountState.get(acc.id);
+  const bo = backoff.get(acc.id);
+  if (bo && Date.now() < bo.nextAt) return; // still backing off after a 429
   try {
     let metrics;
     if (acc.kind === 'claude') metrics = await fetchClaude(acc);
@@ -216,8 +239,15 @@ async function pollAccount(acc) {
       note: null,
       updatedAt: Date.now(),
     });
+    backoff.delete(acc.id);
   } catch (err) {
-    const note = err.rateLimited ? 'Usage endpoint rate-limited (429)' : err.message;
+    let note = err.message;
+    if (err.rateLimited) {
+      const failures = (bo?.failures || 0) + 1;
+      const wait = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
+      backoff.set(acc.id, { failures, nextAt: Date.now() + wait });
+      note = `Anthropic is throttling this token (429) · retry in ${Math.round(wait / 60000)}m`;
+    }
     if (prev && prev.updatedAt) {
       // Preserve last-known good values
       accountState.set(acc.id, {
@@ -266,6 +296,7 @@ export async function refreshProviderLimits(force = false) {
       })();
 
       await Promise.all([claudeTask, ...otherAccs.map((a) => pollAccount(a))]);
+      await saveState();
       lastRefreshAt = Date.now();
     } finally {
       refreshInFlight = null;

@@ -122,12 +122,13 @@ function renderLimits(l) {
     let tag = '<span class="tag">checking</span>';
     if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
     else if (a.status === 'ok') tag = `<span class="tag ok">${esc(a.plan || 'ok')}</span>`;
+    else if (a.stale && a.updatedAt) tag = '<span class="tag warn">cached</span>';
     else if (a.status === 'rate-limited') tag = '<span class="tag warn">stale</span>';
     else if (a.status === 'error') tag = '<span class="tag bad">error</span>';
     return `<div class="limit ${a.limitReached ? 'capped' : ''}">
       <div class="limit-top"><span class="pdot p-${esc(a.provider)}"></span><span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>
       <div class="rings">${ring(a.sessionUsedPct, '5-hour', a.sessionResetsAt)}${ring(a.weeklyUsedPct, 'Weekly', a.weeklyResetsAt)}</div>
-      ${a.note && a.sessionUsedPct == null ? `<div class="note">${esc(a.note)}</div>` : ''}
+      ${a.note ? `<div class="note">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : ''}
     </div>`;
   }).join('');
 }
