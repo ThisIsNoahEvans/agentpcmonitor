@@ -412,8 +412,21 @@ $('btn-refresh-storage').addEventListener('click', async () => {
   }
 });
 
-// SSE Connection
+// Immediate initial fetch (doesn't wait for SSE framing) + live SSE stream
+async function fetchOnce() {
+  try {
+    const res = await fetch('/api/stats', { cache: 'no-store' });
+    if (!res.ok) return;
+    const { snapshot, history } = await res.json();
+    if (history && !historyPoints.length) historyPoints = history;
+    if (snapshot) renderSnapshot(snapshot);
+  } catch {
+    // SSE reconnect will retry
+  }
+}
+
 function connect() {
+  fetchOnce();
   const es = new EventSource('/api/stream');
   const livePill = $('live-pill');
   const liveText = $('live-text');

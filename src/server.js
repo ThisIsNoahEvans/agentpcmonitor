@@ -102,7 +102,7 @@ async function serveFile(res, filePath, headOnly = false) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': data.length,
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store, must-revalidate',
     });
     res.end(headOnly ? undefined : data);
   } catch {
