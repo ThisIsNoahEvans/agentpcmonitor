@@ -62,6 +62,35 @@ function clampPct(v) {
   return Math.max(0, Math.min(100, Math.round(Number(v))));
 }
 
+// T3 Code already polls Claude usage and caches it per provider instance, so
+// read that first: it costs no request against the throttled usage endpoint.
+const T3_CACHE_DIR = path.join(HOME, '.t3', 'caches');
+const T3_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+async function readT3ClaudeCache(acc) {
+  try {
+    const d = JSON.parse(await fs.readFile(path.join(T3_CACHE_DIR, `${acc.id}.json`), 'utf8'));
+    const ul = d?.usageLimits;
+    if (!ul?.checkedAt || Date.now() - Date.parse(ul.checkedAt) > T3_CACHE_MAX_AGE_MS) return null;
+    const win = (id) => ul.windows?.find((w) => w.id === id) || {};
+    const s = win('five_hour');
+    const w = win('seven_day');
+    const sessionUsedPct = clampPct(s.usedPercent);
+    const weeklyUsedPct = clampPct(w.usedPercent);
+    if (sessionUsedPct == null && weeklyUsedPct == null) return null;
+    return {
+      plan: d.auth?.type || null,
+      limitReached: sessionUsedPct === 100 || weeklyUsedPct === 100,
+      sessionUsedPct,
+      sessionResetsAt: s.resetsAt || null,
+      weeklyUsedPct,
+      weeklyResetsAt: w.resetsAt || null,
+      extraUsageEnabled: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchClaude(acc) {
   const raw = await fs.readFile(acc.credPath, 'utf8');
   const cred = JSON.parse(raw)?.claudeAiOauth;
@@ -221,10 +250,12 @@ async function pollAccount(acc) {
 
   const prev = accountState.get(acc.id);
   const bo = backoff.get(acc.id);
-  if (bo && Date.now() < bo.nextAt) return; // still backing off after a 429
+  const cached = acc.kind === 'claude' ? await readT3ClaudeCache(acc) : null;
+  if (!cached && bo && Date.now() < bo.nextAt) return; // still backing off after a 429
   try {
     let metrics;
-    if (acc.kind === 'claude') metrics = await fetchClaude(acc);
+    if (cached) metrics = cached;
+    else if (acc.kind === 'claude') metrics = await fetchClaude(acc);
     else if (acc.kind === 'codex') metrics = await fetchCodex(acc);
     else if (acc.kind === 'antigravity') metrics = await fetchAntigravity(acc);
 
