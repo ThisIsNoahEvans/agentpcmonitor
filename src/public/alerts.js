@@ -135,6 +135,18 @@ $('btn-push-test').addEventListener('click', async (e) => {
     e.target.disabled = false;
   }
 });
+$('btn-push-test-digest').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    await sync();
+    await post('/api/push/test-digest', { endpoint: subscription.endpoint });
+    message('Test digest sent.');
+  } catch (err) {
+    message(err.message, true);
+  } finally {
+    e.target.disabled = false;
+  }
+});
 $('btn-push-disable').addEventListener('click', async () => {
   try {
     await post('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => {});

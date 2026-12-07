@@ -11,6 +11,7 @@ export const CATEGORIES = [
   { id: 'system', label: 'System', hint: 'Memory, load, temperatures, T3 Code down, restarts' },
   { id: 'storage', label: 'Storage', hint: 'Disks filling up' },
   { id: 'docker', label: 'Docker', hint: 'Unhealthy or crash-looping containers, daemon down' },
+  { id: 'digest', label: 'Daily digest', hint: 'One summary of the last 24 hours', optIn: true },
 ];
 
 const pct = (v) => `${Math.round(v)}%`;
