@@ -124,10 +124,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tag.ok { color: var(--ok); background: rgba(61,220,151,.12); }
 .tag.warn { color: var(--warn); background: rgba(245,185,66,.12); }
 .tag.bad { color: var(--bad); background: rgba(255,107,107,.12); }
-.pdot { width: 10px; height: 10px; border-radius: 50%; }
+.pdot { width: 10px; height: 10px; border-radius: 50%; background: #6b7385; flex: none; }
 .p-Claude { background: #e88a5a; }
 .p-Codex { background: #3ddc97; }
 .p-Antigravity { background: #8b9dff; }
+.p-Cursor { background: #c9d1d9; }
+.p-OpenCode { background: #f5b942; }
+.limit.untracked { opacity: .75; }
+.limit.untracked .note { color: var(--muted); }
 .rings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ring { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .ring svg { width: 100%; max-width: 116px; aspect-ratio: 1; }

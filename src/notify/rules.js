@@ -83,7 +83,7 @@ function storageConditions(s, out) {
 function limitConditions(s, out) {
   for (const a of s.limits?.accounts || []) {
     const name = a.subtitle ? `${a.label} (${a.subtitle})` : a.label;
-    const authBroken = Boolean(a.stale && a.note && /HTTP 40[13]|missing credentials/.test(a.note));
+    const authBroken = Boolean(a.stale && a.note && /HTTP 40[13]|missing credentials|signing in/.test(a.note));
     out.push({
       key: `limit-auth:${a.id}`, category: 'limits', raise: authBroken, clear: !a.stale, holdSec: 900,
       title: `${name} needs signing in`, body: `Usage check failing: ${a.note}`,
