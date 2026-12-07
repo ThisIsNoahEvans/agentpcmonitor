@@ -1,14 +1,18 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectDocker } from './collectors/docker.js';
-import { collectHardware } from './collectors/hardware.js';
+import zlib from 'node:zlib';
+import { collectDocker, refreshDockerDf } from './collectors/docker.js';
+import { collectHardware, setHardwareMode, stopHardware } from './collectors/hardware.js';
 import { collectProviderLimits, refreshProviderLimits } from './collectors/limits.js';
 import { collectProcesses } from './collectors/processes.js';
-import { collectRunners } from './collectors/runners.js';
-import { collectStorage, refreshStorageBreakdown, runSafeCleanup } from './collectors/storage.js';
+import { scanProcesses } from './collectors/procScan.js';
+import { collectRunners, getDiscoveredRunnerUnits, invalidateRunnerWorkSizes } from './collectors/runners.js';
+import { collectStorage, refreshStorageBreakdown, runSafeCleanup, setOnCleanupHook } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
+import { queryUserUnits } from './collectors/systemdUnits.js';
 import { collectT3 } from './collectors/t3.js';
 import { createNotifier } from './notify/index.js';
 
@@ -18,13 +22,45 @@ const ICON_PATH = path.resolve(__dirname, '../assets/icon.svg');
 
 const PORT = Number(process.env.PORT) || 3780;
 const HOST = process.env.HOST || '0.0.0.0';
-const POLL_MS = 2000;
+const ACTIVE_POLL_MS = 2_000;
+const IDLE_POLL_MS = 10_000;
+const IDLE_GRACE_MS = 15_000;
 const MAX_HISTORY = 90;
 
 const history = [];
 let latestSnapshot = null;
 const sseClients = new Set();
-const notifier = await createNotifier();
+let pendingSseClients = 0;
+let activeMode = false;
+let idleSince = Date.now();
+let pollTimer = null;
+let sampleInFlight = null;
+let lastActiveSampleAt = 0;
+
+// Section revisions for delta SSE ticks (avoids re-serializing and re-rendering unchanged sections)
+const DELTA_SECTIONS = ['limits', 'runners', 't3', 'processes', 'storage', 'docker'];
+const sectionJson = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, '']));
+const sectionRevs = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, 0]));
+
+setOnCleanupHook(invalidateRunnerWorkSizes);
+
+function broadcastSse(eventName, dataObj) {
+  if (!sseClients.size) return;
+  const payload = `event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+const notifier = await createNotifier({
+  onAlerts(payload) {
+    broadcastSse('alerts', payload);
+  },
+});
 
 function extractCpuTemp(sensors) {
   if (!Array.isArray(sensors)) return null;
@@ -34,67 +70,136 @@ function extractCpuTemp(sensors) {
   return anyCpu ? anyCpu.tempC : null;
 }
 
-async function sampleOnce() {
-  const [system, hardware, t3, runners, docker, processes, storage] = await Promise.all([
-    collectSystem(),
-    collectHardware(),
-    collectT3(),
-    collectRunners(),
-    collectDocker(),
-    collectProcesses(15),
-    collectStorage(),
-  ]);
-  const limits = collectProviderLimits();
+function isActiveNow() {
+  if (sseClients.size > 0 || pendingSseClients > 0) return true;
+  return Date.now() - idleSince < IDLE_GRACE_MS;
+}
 
-  const ts = Date.now();
-  const rootFs = storage.filesystems.find((f) => f.mount === '/') || null;
-  const cpuTempC = extractCpuTemp(hardware.sensors);
+function updateActiveState() {
+  const nextActive = isActiveNow();
+  if (nextActive !== activeMode) {
+    activeMode = nextActive;
+    setHardwareMode(activeMode);
+  }
+  return activeMode;
+}
 
-  const snapshot = {
-    ts,
-    system,
-    hardware,
-    t3,
-    runners,
-    docker,
-    limits,
-    processes,
-    storage,
-  };
+async function sampleOnce({ forceActive = false } = {}) {
+  if (sampleInFlight) return sampleInFlight;
 
-  latestSnapshot = snapshot;
-  notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
+  sampleInFlight = (async () => {
+    const active = forceActive || updateActiveState();
+    const runnerUnits = await getDiscoveredRunnerUnits();
+    const allUnits = ['t3code.service', ...runnerUnits];
 
-  const point = {
-    ts,
-    cpuPct: system.cpu.usagePct,
-    memPct: Number(system.memory.usedPct.toFixed(1)),
-    swapPct: Number(system.memory.swapPct.toFixed(1)),
-    gpuPct: hardware.gpu?.available ? (hardware.gpu.utilPct ?? 0) : 0,
-    gpuTempC: hardware.gpu?.available ? hardware.gpu.tempC : null,
-    cpuTempC,
-    rxBps: system.network.rxBytesPerSec,
-    txBps: system.network.txBytesPerSec,
-    diskReadBps: system.diskIo.readBytesPerSec,
-    diskWriteBps: system.diskIo.writeBytesPerSec,
-    agents: t3.agents.length,
-    runnersBusy: runners.summary.busy,
-    runnersTotal: runners.summary.total,
-    rootDiskPct: rootFs ? rootFs.usedPct : null,
-  };
+    // Single native /proc scan (active mode only — no alert rule needs top processes)
+    // + single batched `systemctl --user show` for t3code and all runners
+    const [unitMap, procScan] = await Promise.all([
+      queryUserUnits(allUnits, { maxAgeMs: active ? 4_000 : 15_000 }),
+      active ? Promise.resolve(scanProcesses({ limit: 15 })) : Promise.resolve(null),
+    ]);
 
-  history.push(point);
-  if (history.length > MAX_HISTORY) history.shift();
+    const [system, hardware, t3, runners, docker, processes, storage] = await Promise.all([
+      collectSystem({ active }),
+      collectHardware(),
+      collectT3({ procScan, unitMap, active }),
+      collectRunners({ procScan, unitMap, active }),
+      collectDocker({ active }),
+      collectProcesses(15, { procScan, skipScan: !active }),
+      collectStorage({ active }),
+    ]);
+    const limits = collectProviderLimits();
 
-  const payload = `event: tick\ndata: ${JSON.stringify({ snapshot, point })}\n\n`;
-  for (const res of sseClients) {
-    try {
-      res.write(payload);
-    } catch {
-      sseClients.delete(res);
+    const ts = Date.now();
+    if (active) lastActiveSampleAt = ts;
+
+    const rootFs = storage.filesystems.find((f) => f.mount === '/') || null;
+    const cpuTempC = extractCpuTemp(hardware.sensors);
+
+    const snapshot = {
+      ts,
+      system,
+      hardware,
+      t3,
+      runners,
+      docker,
+      limits,
+      processes,
+      storage,
+    };
+
+    latestSnapshot = snapshot;
+    notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
+
+    const point = {
+      ts,
+      cpuPct: system.cpu.usagePct,
+      memPct: Number(system.memory.usedPct.toFixed(1)),
+      swapPct: Number(system.memory.swapPct.toFixed(1)),
+      gpuPct: hardware.gpu?.available ? (hardware.gpu.utilPct ?? 0) : 0,
+      gpuTempC: hardware.gpu?.available ? hardware.gpu.tempC : null,
+      cpuTempC,
+      rxBps: system.network.rxBytesPerSec,
+      txBps: system.network.txBytesPerSec,
+      diskReadBps: system.diskIo.readBytesPerSec,
+      diskWriteBps: system.diskIo.writeBytesPerSec,
+      agents: t3.agents.length,
+      runnersBusy: runners.summary.busy,
+      runnersTotal: runners.summary.total,
+      rootDiskPct: rootFs ? rootFs.usedPct : null,
+    };
+
+    history.push(point);
+    if (history.length > MAX_HISTORY) history.shift();
+
+    // Skip all SSE serialization work when no browser is connected
+    if (sseClients.size > 0) {
+      const delta = {
+        ts,
+        point,
+        system,
+        hardware,
+        revs: null,
+      };
+      for (let i = 0; i < DELTA_SECTIONS.length; i++) {
+        const key = DELTA_SECTIONS[i];
+        const json = JSON.stringify(snapshot[key]);
+        if (json !== sectionJson[key]) {
+          sectionJson[key] = json;
+          sectionRevs[key] += 1;
+          delta[key] = snapshot[key];
+        }
+      }
+      delta.revs = { ...sectionRevs };
+      broadcastSse('tick', delta);
     }
+
+    return snapshot;
+  })();
+
+  try {
+    return await sampleInFlight;
+  } finally {
+    sampleInFlight = null;
   }
 }
+
+function scheduleNextPoll(delayMs) {
+  if (pollTimer) clearTimeout(pollTimer);
+  const wait = delayMs ?? (isActiveNow() ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    try {
+      await sampleOnce();
+    } catch (err) {
+      console.error('[poll error]', err.message);
+    } finally {
+      scheduleNextPoll();
+    }
+  }, wait);
+}
+
+/* ---------- Pre-compressed, ETag-cached static assets ---------- */
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -106,16 +211,83 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
-const STATIC_FILES = new Set([
-  '/style.css',
-  '/app.js',
-  '/alerts.js',
-  '/sw.js',
-  '/manifest.webmanifest',
-  '/icons/apple-touch-icon.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.svg', '.json', '.webmanifest']);
+
+const STATIC_FILES = new Map([
+  ['/', path.join(PUBLIC_DIR, 'index.html')],
+  ['/style.css', path.join(PUBLIC_DIR, 'style.css')],
+  ['/app.js', path.join(PUBLIC_DIR, 'app.js')],
+  ['/alerts.js', path.join(PUBLIC_DIR, 'alerts.js')],
+  ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
+  ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
+  ['/icon.svg', ICON_PATH],
+  ['/icons/apple-touch-icon.png', path.join(PUBLIC_DIR, 'icons', 'apple-touch-icon.png')],
+  ['/icons/icon-192.png', path.join(PUBLIC_DIR, 'icons', 'icon-192.png')],
+  ['/icons/icon-512.png', path.join(PUBLIC_DIR, 'icons', 'icon-512.png')],
 ]);
+
+const assetCache = new Map(); // pathname -> { raw, gzip, etag, mime, cacheControl }
+
+async function loadStaticAsset(pathname) {
+  const cached = assetCache.get(pathname);
+  if (cached) return cached;
+  const filePath = STATIC_FILES.get(pathname);
+  if (!filePath) return null;
+  try {
+    const raw = await fs.readFile(filePath);
+    const ext = path.extname(filePath);
+    const etag = `W/"${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16)}"`;
+    const gzip = COMPRESSIBLE.has(ext) ? zlib.gzipSync(raw, { level: 9 }) : null;
+    const isIcon = pathname.startsWith('/icons/') || pathname === '/icon.svg';
+    const entry = {
+      raw,
+      gzip,
+      etag,
+      mime: MIME[ext] || 'application/octet-stream',
+      cacheControl: isIcon ? 'public, max-age=86400' : 'no-cache',
+    };
+    assetCache.set(pathname, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+// Pre-warm static assets in memory at startup so first HTTP requests hit RAM immediately
+await Promise.all([...STATIC_FILES.keys()].map(loadStaticAsset));
+
+function acceptsGzip(req) {
+  const ae = req.headers['accept-encoding'];
+  return typeof ae === 'string' && ae.includes('gzip');
+}
+
+async function serveStatic(req, res, pathname, headOnly = false) {
+  const asset = await loadStaticAsset(pathname);
+  if (!asset) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
+  const hasVersion = req.url?.includes('?v=');
+  const cacheControl = hasVersion ? 'public, max-age=3600, stale-while-revalidate=60' : asset.cacheControl;
+  if (req.headers['if-none-match'] === asset.etag) {
+    res.writeHead(304, { ETag: asset.etag, 'Cache-Control': cacheControl });
+    res.end();
+    return;
+  }
+  const useGzip = Boolean(asset.gzip) && acceptsGzip(req);
+  const body = useGzip ? asset.gzip : asset.raw;
+  const headers = {
+    'Content-Type': asset.mime,
+    'Content-Length': body.length,
+    ETag: asset.etag,
+    'Cache-Control': cacheControl,
+  };
+  if (asset.gzip) headers.Vary = 'Accept-Encoding';
+  if (useGzip) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(headOnly ? undefined : body);
+}
 
 async function readJsonBody(req, limit = 16 * 1024) {
   let size = 0;
@@ -128,28 +300,27 @@ async function readJsonBody(req, limit = 16 * 1024) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
 }
 
-async function serveFile(res, filePath, headOnly = false) {
-  try {
-    const data = await fs.readFile(filePath);
-    const ext = path.extname(filePath);
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Content-Length': data.length,
-      'Cache-Control': 'no-store, must-revalidate',
-    });
-    res.end(headOnly ? undefined : data);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not found');
+function sendJson(req, res, status, obj) {
+  const raw = Buffer.from(JSON.stringify(obj));
+  const useGzip = raw.length >= 1024 && acceptsGzip(req);
+  const body = useGzip ? zlib.gzipSync(raw, { level: 6 }) : raw;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+  };
+  if (useGzip) {
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
   }
+  res.writeHead(status, headers);
+  res.end(body);
 }
 
-function sendJson(res, status, obj) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(JSON.stringify(obj));
+async function ensureFreshSnapshot(needActive = false) {
+  if (!latestSnapshot || (needActive && Date.now() - lastActiveSampleAt > 5_000)) {
+    await sampleOnce({ forceActive: needActive });
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -158,88 +329,125 @@ const server = http.createServer(async (req, res) => {
   const isGetOrHead = req.method === 'GET' || req.method === 'HEAD';
   const headOnly = req.method === 'HEAD';
 
-  if (isGetOrHead && pathname === '/') {
-    return serveFile(res, path.join(PUBLIC_DIR, 'index.html'), headOnly);
-  }
   if (isGetOrHead && STATIC_FILES.has(pathname)) {
-    return serveFile(res, path.join(PUBLIC_DIR, pathname), headOnly);
-  }
-  if (isGetOrHead && pathname === '/icon.svg') {
-    return serveFile(res, ICON_PATH, headOnly);
+    return serveStatic(req, res, pathname, headOnly);
   }
 
   // Other sites must not drive the POST actions with your Access session.
   const fetchSite = req.headers['sec-fetch-site'];
   if (req.method === 'POST' && fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    return sendJson(res, 403, { ok: false, error: 'Cross-site request refused' });
+    return sendJson(req, res, 403, { ok: false, error: 'Cross-site request refused' });
   }
 
   if (pathname === '/api/alerts' || pathname.startsWith('/api/push/')) {
     try {
       const body = req.method === 'POST' ? await readJsonBody(req) : null;
       const reply = await notifier.handle(req.method, pathname, body, req.headers.origin);
-      if (reply) return sendJson(res, ...reply);
+      if (reply) return sendJson(req, res, ...reply);
     } catch (err) {
-      return sendJson(res, 400, { ok: false, error: err.message });
+      return sendJson(req, res, 400, { ok: false, error: err.message });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, uptimeSec: Math.floor(process.uptime()) });
+    return sendJson(req, res, 200, { ok: true, uptimeSec: Math.floor(process.uptime()) });
   }
 
   if (req.method === 'GET' && pathname === '/api/stats') {
-    if (!latestSnapshot) await sampleOnce();
-    return sendJson(res, 200, { snapshot: latestSnapshot, history });
+    await ensureFreshSnapshot(true);
+    return sendJson(req, res, 200, { snapshot: latestSnapshot, history, revs: { ...sectionRevs } });
   }
 
   if (req.method === 'GET' && pathname === '/api/runners') {
-    if (!latestSnapshot) await sampleOnce();
-    return sendJson(res, 200, latestSnapshot.runners);
+    await ensureFreshSnapshot(true);
+    return sendJson(req, res, 200, latestSnapshot.runners);
   }
 
   if (req.method === 'GET' && pathname === '/api/docker') {
-    if (!latestSnapshot) await sampleOnce();
-    return sendJson(res, 200, latestSnapshot.docker);
+    await ensureFreshSnapshot(false);
+    return sendJson(req, res, 200, latestSnapshot.docker);
   }
 
   if (req.method === 'GET' && pathname === '/api/limits') {
-    if (!latestSnapshot) await sampleOnce();
-    return sendJson(res, 200, latestSnapshot.limits);
+    await ensureFreshSnapshot(false);
+    return sendJson(req, res, 200, latestSnapshot.limits);
   }
 
   if (req.method === 'POST' && pathname === '/api/limits/refresh') {
     try {
       const limits = await refreshProviderLimits(true);
-      return sendJson(res, 200, { ok: true, limits });
+      return sendJson(req, res, 200, { ok: true, limits });
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: err.message });
+      return sendJson(req, res, 500, { ok: false, error: err.message });
     }
   }
 
   if (req.method === 'GET' && pathname === '/api/stream') {
+    req.socket?.setNoDelay?.(true);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
     res.write(': connected\n\n');
-    if (latestSnapshot) {
-      res.write(`event: init\ndata: ${JSON.stringify({ snapshot: latestSnapshot, history })}\n\n`);
-    }
-    sseClients.add(res);
+
+    const wasEmpty = sseClients.size === 0 && pendingSseClients === 0;
+    pendingSseClients += 1;
+    let closed = false;
     req.on('close', () => {
+      closed = true;
       sseClients.delete(res);
+      if (sseClients.size === 0 && pendingSseClients === 0) {
+        idleSince = Date.now();
+      }
     });
+
+    try {
+      // If waking from idle, grab a fresh active sample (~5ms) before sending init
+      if (wasEmpty && Date.now() - lastActiveSampleAt > ACTIVE_POLL_MS) {
+        updateActiveState();
+        await sampleOnce({ forceActive: true }).catch(() => {});
+        scheduleNextPoll(ACTIVE_POLL_MS);
+      } else if (wasEmpty) {
+        updateActiveState();
+        scheduleNextPoll(ACTIVE_POLL_MS);
+      }
+
+      if (!closed && latestSnapshot) {
+        // Ensure sectionJson/revs match latestSnapshot before delta ticks begin
+        for (let i = 0; i < DELTA_SECTIONS.length; i++) {
+          const key = DELTA_SECTIONS[i];
+          const json = JSON.stringify(latestSnapshot[key]);
+          if (json !== sectionJson[key]) {
+            sectionJson[key] = json;
+            sectionRevs[key] += 1;
+          }
+        }
+        res.write(
+          `event: init\ndata: ${JSON.stringify({ snapshot: latestSnapshot, history, revs: { ...sectionRevs } })}\n\n`
+        );
+      }
+      if (!closed) {
+        sseClients.add(res);
+      }
+    } finally {
+      pendingSseClients -= 1;
+      if (sseClients.size === 0 && pendingSseClients === 0) {
+        idleSince = Date.now();
+      }
+    }
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/storage/refresh') {
     try {
-      const breakdown = await refreshStorageBreakdown();
-      return sendJson(res, 200, { ok: true, breakdown });
+      invalidateRunnerWorkSizes();
+      refreshDockerDf(true);
+      const breakdown = await refreshStorageBreakdown({ priority: 'high' });
+      return sendJson(req, res, 200, { ok: true, breakdown });
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: err.message });
+      return sendJson(req, res, 500, { ok: false, error: err.message });
     }
   }
 
@@ -247,34 +455,44 @@ const server = http.createServer(async (req, res) => {
     try {
       const dryRun = url.searchParams.get('dry') === '1';
       const result = await runSafeCleanup(dryRun);
-      return sendJson(res, 200, { ok: true, result });
+      return sendJson(req, res, 200, { ok: true, result });
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: err.message });
+      return sendJson(req, res, 500, { ok: false, error: err.message });
     }
   }
 
-  res.writeHead(404, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: 'Not found' }));
+  return sendJson(req, res, 404, { error: 'Not found' });
 });
 
-// Prime first two CPU samples quickly so initial delta is accurate
-await collectSystem();
-await new Promise((r) => setTimeout(r, 250));
-refreshStorageBreakdown().catch(() => {});
-await sampleOnce();
+// SSE keepalive ping so proxies/Cloudflare Tunnel don't buffer or drop idle streams
+const pingTimer = setInterval(() => {
+  if (!sseClients.size) return;
+  for (const res of sseClients) {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}, 25_000);
+pingTimer.unref?.();
 
-const timer = setInterval(() => {
-  sampleOnce().catch((err) => {
-    console.error('[poll error]', err.message);
-  });
-}, POLL_MS);
+// Prime first two CPU samples quickly so initial delta is accurate; start in idle mode until a browser connects
+setHardwareMode(false);
+await collectSystem({ active: false });
+await new Promise((r) => setTimeout(r, 200));
+await sampleOnce({ forceActive: false });
+scheduleNextPoll();
 
 server.listen(PORT, HOST, () => {
   console.log(`agentpcmonitor listening on http://${HOST}:${PORT}`);
 });
 
 function shutdown() {
-  clearInterval(timer);
+  if (pollTimer) clearTimeout(pollTimer);
+  clearInterval(pingTimer);
+  stopHardware();
+  notifier.close?.();
   for (const res of sseClients) {
     try {
       res.end();
