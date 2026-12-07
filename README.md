@@ -11,6 +11,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
 - **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
+- **Usage by project:** Claude tokens per T3 project for today, 7 and 30 days, with a weekly trend and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude's session logs (`<claude home>/projects/*.jsonl`) and maps each message's working directory to a T3 project, worktrees included. Codex and other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
 - **Docker:** container counts, health and `docker system df`.
@@ -67,6 +68,8 @@ Each device picks its own categories:
 | Agent health | A running thread has no activity for 15 min, or an agent's process tree sustains 400% CPU (5 min) or 8 GB (1 min), or has 200+ processes or 100+ new ones in a minute |
 | Agent finished or failed | A run of 2+ minutes completes, any run fails, or a scheduled task fails (subagents excluded) |
 | AI limits | An account passes 90%, hits its limit, becomes available again, needs signing in, or is on pace to hit a limit before it resets |
+
+| AI limits | An account passes 90%, hits its limit, becomes available again, or needs signing in; a token budget is passed (see below) |
 | GitHub runners | A job fails, or a runner is down, offline on GitHub, or restarts |
 | System | Memory ≥92%, swap ≥80%, CPU ≥95% for 15 min, hot CPU/GPU/NVMe, T3 Code down, PC restarted |
 | Storage | A disk passes 90%, then 96%, or is projected to fill within 7 days (`APM_FORECAST_DISK_DAYS`) |
@@ -89,6 +92,17 @@ History is stored in `$APM_DATA_DIR/history/` as three small NDJSON files: 5-sec
 ## Forecasts
 
 Every 5 minutes the monitor samples each disk's usage and each AI limit window's usage (kept in `forecast-series.json` in `APM_DATA_DIR`, 14 days for disks and 8 days for limits). A robust Theil-Sen trend gives an ETA, shown on the Storage and AI limits cards. Nothing is shown when there is too little data (disks need 3 hours, session limits 20 minutes), when the trend is flat or falling, or just after a cleanup or limit reset, since only data after the last drop counts. Limit ETAs appear only when the limit would be hit before it resets.
+
+## Usage budgets
+
+Optional, set in `.env`. Values are tokens (input + output + cache writes; cache reads excluded) and accept `k`/`m`/`b` suffixes. A budget alert fires once when passed, and again only after usage drops back under 90% of it. It uses the "AI limits" notification category.
+
+```
+USAGE_BUDGET_DAILY=20m            # all projects, today
+USAGE_BUDGET_WEEKLY=100m          # all projects, last 7 days
+USAGE_BUDGET_PROJECTS=Vellum=5m   # per project, daily; comma separated; matches the T3 project title
+USAGE_COST_PER_MTOK=3,15,0.3,3.75 # optional $/Mtok: input,output,cache read,cache write
+```
 
 ## Storage hygiene service
 
@@ -134,6 +148,9 @@ npm test
 - `GET /api/docker` — Docker container counts and `docker system df` summary
 - `GET /api/history?metric=cpu&range=24h` — downsampled history (metrics: `cpu mem swap gpu gpuMem gpuTemp cpuTemp disk rx tx diskRead diskWrite agents`; ranges: `1h 24h 7d 30d`)
 - `GET /api/forecasts` — disk-full and limit-burn ETAs
+
+
+- `GET /api/usage` — per-project token usage (refreshed about once a minute)
 - `GET /api/limits` — AI provider usage limits (cached 5m)
 - `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)

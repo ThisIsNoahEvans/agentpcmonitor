@@ -4,12 +4,13 @@
 // not again until `clear` has been seen. Events happen once, identified by `id`.
 
 import { thresholdFor } from './thresholds.js';
+import { budgetConditions } from '../collectors/usageCore.js';
 
 export const CATEGORIES = [
   { id: 'agent-input', label: 'Agent needs you', hint: 'Approvals and questions waiting in T3 Code' },
   { id: 'agent-health', label: 'Agent health', hint: 'Hung runs, runaway CPU or memory, process pile-ups' },
   { id: 'agent-done', label: 'Agent finished or failed', hint: 'Runs over 2 minutes, any failure, scheduled task errors' },
-  { id: 'limits', label: 'AI limits', hint: 'Nearly used up, reached, available again, sign-in problems' },
+  { id: 'limits', label: 'AI limits', hint: 'Nearly used up, reached, available again, sign-in problems, token budgets' },
   { id: 'runners', label: 'GitHub runners', hint: 'Failed jobs, runner down, offline or restarting' },
   { id: 'system', label: 'System', hint: 'Memory, load, temperatures, T3 Code down, restarts' },
   { id: 'storage', label: 'Storage', hint: 'Disks filling up, drive wear and SMART errors' },
@@ -188,6 +189,7 @@ export function evaluateConditions(snapshot, context = {}) {
   smartConditions(snapshot, out);
   forecastConditions(snapshot, out);
   limitConditions(snapshot, out);
+  out.push(...budgetConditions(snapshot.usage, snapshot.usage?.budgets));
   runnerConditions(snapshot, out);
   dockerConditions(snapshot, out, context);
   agentHealthConditions(snapshot, out);

@@ -319,3 +319,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #thresholds-box .btns { margin-top: 10px; }
 .alert.suppressed { opacity: 0.65; }
 .alert .tag { font-size: 0.75rem; color: var(--muted); margin-left: 6px; }
+/* Usage by project */
+.usage-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.usage-table th { color: var(--muted); font-weight: 500; text-align: right; padding: 6px 10px; }
+.usage-table td { text-align: right; padding: 8px 10px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.usage-table th:first-child, .usage-table td:first-child { text-align: left; font-weight: 600; }
+.usage-table .sub { color: var(--muted); font-size: 0.78rem; font-weight: 400; }
+.usage-table svg { width: 70px; height: 22px; vertical-align: middle; }
+.usage-table .up { color: var(--warn); }
+.usage-table .down { color: var(--ok); }
+.usage-empty { color: var(--muted); padding: 8px 0; }
+@media (max-width: 700px) { .usage-table .hide-sm { display: none; } }
