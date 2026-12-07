@@ -8,6 +8,7 @@ WorkingDirectory=/home/noah/.t3/projects/agentpcmonitor
 ExecStart=/usr/bin/node /home/noah/.t3/projects/agentpcmonitor/src/server.js
 Environment=PORT=3780
 Environment=HOST=0.0.0.0
+Environment=PATH=/home/noah/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=on-failure
 RestartSec=3
 

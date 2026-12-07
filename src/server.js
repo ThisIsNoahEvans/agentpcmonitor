@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectDocker } from './collectors/docker.js';
 import { collectHardware } from './collectors/hardware.js';
+import { collectProviderLimits, refreshProviderLimits } from './collectors/limits.js';
 import { collectProcesses } from './collectors/processes.js';
 import { collectRunners } from './collectors/runners.js';
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup } from './collectors/storage.js';
@@ -41,6 +42,7 @@ async function sampleOnce() {
     collectProcesses(15),
     collectStorage(),
   ]);
+  const limits = collectProviderLimits();
 
   const ts = Date.now();
   const rootFs = storage.filesystems.find((f) => f.mount === '/') || null;
@@ -53,6 +55,7 @@ async function sampleOnce() {
     t3,
     runners,
     docker,
+    limits,
     processes,
     storage,
   };
@@ -158,6 +161,20 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/docker') {
     if (!latestSnapshot) await sampleOnce();
     return sendJson(res, 200, latestSnapshot.docker);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/limits') {
+    if (!latestSnapshot) await sampleOnce();
+    return sendJson(res, 200, latestSnapshot.limits);
+  }
+
+  if (req.method === 'POST' && pathname === '/api/limits/refresh') {
+    try {
+      const limits = await refreshProviderLimits(true);
+      return sendJson(res, 200, { ok: true, limits });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/stream') {
