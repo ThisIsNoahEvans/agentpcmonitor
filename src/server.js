@@ -10,6 +10,7 @@ import { collectRunners } from './collectors/runners.js';
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
 import { collectT3 } from './collectors/t3.js';
+import { createNotifier } from './notify/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -23,6 +24,7 @@ const MAX_HISTORY = 90;
 const history = [];
 let latestSnapshot = null;
 const sseClients = new Set();
+const notifier = await createNotifier();
 
 function extractCpuTemp(sensors) {
   if (!Array.isArray(sensors)) return null;
@@ -61,6 +63,7 @@ async function sampleOnce() {
   };
 
   latestSnapshot = snapshot;
+  notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
 
   const point = {
     ts,
@@ -99,7 +102,31 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
+
+const STATIC_FILES = new Set([
+  '/style.css',
+  '/app.js',
+  '/alerts.js',
+  '/sw.js',
+  '/manifest.webmanifest',
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+]);
+
+async function readJsonBody(req, limit = 16 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('Request body too large');
+    chunks.push(chunk);
+  }
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+}
 
 async function serveFile(res, filePath, headOnly = false) {
   try {
@@ -134,14 +161,27 @@ const server = http.createServer(async (req, res) => {
   if (isGetOrHead && pathname === '/') {
     return serveFile(res, path.join(PUBLIC_DIR, 'index.html'), headOnly);
   }
-  if (isGetOrHead && pathname === '/style.css') {
-    return serveFile(res, path.join(PUBLIC_DIR, 'style.css'), headOnly);
-  }
-  if (isGetOrHead && pathname === '/app.js') {
-    return serveFile(res, path.join(PUBLIC_DIR, 'app.js'), headOnly);
+  if (isGetOrHead && STATIC_FILES.has(pathname)) {
+    return serveFile(res, path.join(PUBLIC_DIR, pathname), headOnly);
   }
   if (isGetOrHead && pathname === '/icon.svg') {
     return serveFile(res, ICON_PATH, headOnly);
+  }
+
+  // Other sites must not drive the POST actions with your Access session.
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (req.method === 'POST' && fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return sendJson(res, 403, { ok: false, error: 'Cross-site request refused' });
+  }
+
+  if (pathname === '/api/alerts' || pathname.startsWith('/api/push/')) {
+    try {
+      const body = req.method === 'POST' ? await readJsonBody(req) : null;
+      const reply = await notifier.handle(req.method, pathname, body, req.headers.origin);
+      if (reply) return sendJson(res, ...reply);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {

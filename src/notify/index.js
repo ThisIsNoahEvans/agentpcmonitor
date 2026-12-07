@@ -1,0 +1,133 @@
+// Notification service: runs the engine, keeps history and subscriptions, and
+// handles the push API.
+import fs from 'node:fs/promises';
+import { collectAgentEvents } from '../collectors/agentEvents.js';
+import { createEngine } from './engine.js';
+import { CATEGORIES } from './rules.js';
+import { readJson, writeJson } from './store.js';
+import { generateVapidKeys, isValidSubscription, sendPush } from './webpush.js';
+
+const AGENT_POLL_MS = 10_000;
+const MAX_HISTORY = 100;
+const MAX_DEVICES = 20;
+const MAX_SEPARATE = 4;
+const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+
+export async function createNotifier() {
+  let vapid = await readJson('vapid.json', null);
+  if (!vapid) {
+    vapid = generateVapidKeys();
+    await writeJson('vapid.json', vapid);
+  }
+  let devices = await readJson('subscriptions.json', []);
+  const history = await readJson('alerts.json', []);
+  const engine = createEngine(await readJson('alert-state.json', null));
+  const bootId = await fs.readFile('/proc/sys/kernel/random/boot_id', 'utf8').then((s) => s.trim()).catch(() => null);
+
+  let agentEvents = [];
+  let agentPolledAt = 0;
+  let busy = false;
+  const startedAt = Date.now();
+
+  const saveDevices = () => writeJson('subscriptions.json', devices);
+
+  async function deliver(device, message) {
+    try {
+      const result = await sendPush(device.subscription, message, {
+        vapid,
+        // The app's own origin, which the push service already knows.
+        subject: process.env.VAPID_SUBJECT || device.origin || 'https://example.com',
+        urgency: message.urgent ? 'high' : 'normal',
+      });
+      if (result.gone) {
+        devices = devices.filter((d) => d !== device);
+        await saveDevices();
+      } else if (!result.ok) {
+        console.error(`[push] ${new URL(device.subscription.endpoint).hostname} returned ${result.status} ${result.detail}`);
+      }
+      return result;
+    } catch (err) {
+      console.error(`[push] ${err.message}`);
+      return { ok: false, status: 0, detail: err.message };
+    }
+  }
+
+  async function dispatch(alerts) {
+    await Promise.all(devices.map(async (device) => {
+      const wanted = alerts.filter((a) => device.categories.includes(a.category));
+      // A burst becomes one summary rather than a wall of notifications.
+      const messages = wanted.length > MAX_SEPARATE
+        ? [{
+            title: `${wanted.length} new alerts`,
+            body: wanted.slice(0, 4).map((a) => a.title).join('\n'),
+            tag: `summary-${wanted[0].at}`,
+            urgent: wanted.some((a) => a.urgent),
+          }]
+        : wanted.map((a) => ({ title: a.title, body: a.body, tag: a.key, urgent: a.urgent }));
+      for (const m of messages) await deliver(device, m);
+    }));
+  }
+
+  async function observe(snapshot) {
+    if (busy) return;
+    busy = true;
+    try {
+      const now = Date.now();
+      if (now - agentPolledAt >= AGENT_POLL_MS) {
+        agentPolledAt = now;
+        agentEvents = await collectAgentEvents(engine.eventsSince(now));
+      }
+      // Slow collectors report empty values until their first run completes.
+      if (now - startedAt < 10_000) return;
+      const alerts = engine.evaluate(snapshot, agentEvents, { now, bootId });
+      if (engine.takeDirty()) writeJson('alert-state.json', engine.state);
+      if (!alerts.length) return;
+      history.unshift(...alerts);
+      history.length = Math.min(history.length, MAX_HISTORY);
+      writeJson('alerts.json', history);
+      dispatch(alerts).catch((err) => console.error(`[push] ${err.message}`));
+    } finally {
+      busy = false;
+    }
+  }
+
+  const findDevice = (endpoint) => devices.find((d) => d.subscription.endpoint === endpoint);
+  const cleanCategories = (list) => (Array.isArray(list) ? CATEGORY_IDS.filter((id) => list.includes(id)) : CATEGORY_IDS);
+
+  // Returns [status, body], or null when the route is not ours.
+  async function handle(method, pathname, body, origin) {
+    if (method === 'GET' && pathname === '/api/alerts') return [200, { alerts: history, categories: CATEGORIES }];
+    if (method === 'GET' && pathname === '/api/push/key') return [200, { publicKey: vapid.publicKey }];
+    if (method !== 'POST' || !pathname.startsWith('/api/push/')) return null;
+
+    if (pathname === '/api/push/subscribe') {
+      const sub = body?.subscription;
+      if (!isValidSubscription(sub)) return [400, { ok: false, error: 'Not a supported push subscription' }];
+      const existing = findDevice(sub.endpoint);
+      const device = {
+        subscription: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
+        // Omitted on the app's routine re-sync, which must not reset the choices.
+        categories: body.categories ? cleanCategories(body.categories) : existing?.categories || CATEGORY_IDS,
+        origin: /^https:\/\/[^/]+$/.test(origin || '') ? origin : existing?.origin || null,
+      };
+      devices = [...devices.filter((d) => d !== existing), device].slice(-MAX_DEVICES);
+      await saveDevices();
+      return [200, { ok: true, categories: device.categories }];
+    }
+
+    const device = findDevice(body?.endpoint);
+    if (!device) return [404, { ok: false, error: 'This device is not subscribed' }];
+    if (pathname === '/api/push/unsubscribe') {
+      devices = devices.filter((d) => d !== device);
+      await saveDevices();
+      return [200, { ok: true }];
+    }
+    if (pathname === '/api/push/test') {
+      const result = await deliver(device, { title: 'Test notification', body: 'Agent PC Monitor can reach this device.', tag: 'test' });
+      return [result.ok ? 200 : 502, { ok: result.ok, error: result.ok ? null : `Push service returned ${result.status} ${result.detail}` }];
+    }
+    return null;
+  }
+
+  return { observe, handle };
+}

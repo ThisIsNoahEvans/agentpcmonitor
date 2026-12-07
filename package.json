@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "test": "node --test",
     "hygiene": "python3 scripts/storage-hygiene.py",
     "hygiene:dry": "python3 scripts/storage-hygiene.py --dry-run"
   },

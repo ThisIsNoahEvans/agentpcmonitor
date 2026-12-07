@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="PC Monitor">
+  <!-- use-credentials: Cloudflare Access needs its cookie on the manifest request -->
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=8">
+  <link rel="stylesheet" href="/style.css?v=9">
 </head>
 <body>
   <header class="top">
@@ -17,6 +26,8 @@
     </div>
     <div id="status-chips" class="chips"></div>
     <div id="live" class="live"><span class="dot"></span><span id="live-text">Connecting</span></div>
+    <button id="btn-reauth" class="btn primary hidden">Sign in again</button>
+    <button id="btn-alerts" class="btn bell">Alerts<span id="alerts-badge" class="badge hidden"></span></button>
   </header>
 
   <main class="grid">
@@ -82,6 +93,28 @@
     </section>
   </main>
 
-  <script type="module" src="/app.js?v=8"></script>
+  <dialog id="alerts-sheet" class="sheet">
+    <div class="sheet-head">
+      <h2>Alerts</h2>
+      <button id="btn-alerts-close" class="btn ghost">Done</button>
+    </div>
+    <div class="sheet-body">
+      <p id="push-status" class="muted"></p>
+      <div id="push-message" class="banner hidden" role="status"></div>
+      <button id="btn-push-enable" class="btn primary hidden">Turn on notifications</button>
+      <div id="push-on" class="hidden">
+        <div class="btns">
+          <button id="btn-push-test" class="btn ghost">Send test</button>
+          <button id="btn-push-disable" class="btn ghost">Turn off</button>
+        </div>
+      </div>
+      <div id="push-categories" class="cats"></div>
+      <h3>Recent</h3>
+      <div id="alerts-list" class="alerts-list"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js?v=9"></script>
+  <script type="module" src="/alerts.js"></script>
 </body>
 </html>

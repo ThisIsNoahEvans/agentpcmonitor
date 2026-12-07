@@ -1,0 +1,178 @@
+// What is worth a notification. Pure functions over a telemetry snapshot.
+//
+// Conditions are ongoing states: they fire once after holding for `holdSec`, and
+// not again until `clear` has been seen. Events happen once, identified by `id`.
+
+export const CATEGORIES = [
+  { id: 'agent-input', label: 'Agent needs you', hint: 'Approvals and questions waiting in T3 Code' },
+  { id: 'agent-done', label: 'Agent finished or failed', hint: 'Runs over 2 minutes, any failure, scheduled task errors' },
+  { id: 'limits', label: 'AI limits', hint: 'Nearly used up, reached, available again, sign-in problems' },
+  { id: 'runners', label: 'GitHub runners', hint: 'Failed jobs, runner down, offline or restarting' },
+  { id: 'system', label: 'System', hint: 'Memory, load, temperatures, T3 Code down, restarts' },
+  { id: 'storage', label: 'Storage', hint: 'Disks filling up' },
+  { id: 'docker', label: 'Docker', hint: 'Unhealthy or crash-looping containers, daemon down' },
+];
+
+const pct = (v) => `${Math.round(v)}%`;
+const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+
+// Raise at or above `high`, clear below `low`. Unknown readings give no condition.
+function threshold(out, value, { high, low, ...rest }) {
+  if (!Number.isFinite(value)) return;
+  out.push({ ...rest, raise: value >= high, clear: value < low });
+}
+
+function systemConditions(s, out) {
+  const { cpu, memory } = s.system;
+  threshold(out, memory.usedPct, {
+    key: 'mem', category: 'system', high: 92, low: 85, holdSec: 120, urgent: true,
+    title: 'Memory nearly full', body: `${pct(memory.usedPct)} used, ${gb(memory.available)} left`,
+  });
+  threshold(out, memory.swapPct, {
+    key: 'swap', category: 'system', high: 80, low: 65, holdSec: 300,
+    title: 'Swap filling up', body: `${pct(memory.swapPct)} of swap in use`,
+  });
+  threshold(out, cpu.usagePct, {
+    key: 'cpu-load', category: 'system', high: 95, low: 70, holdSec: 900,
+    title: 'CPU pegged for 15 minutes', body: `Load ${cpu.loadAvg.join(' / ')}`,
+  });
+
+  const sensors = s.hardware.sensors || [];
+  const cpuTemp = (sensors.find((x) => x.chip === 'CPU' && x.label === 'Tctl') || sensors.find((x) => x.chip === 'CPU'))?.tempC;
+  // Ryzen 7000 runs up to 95°C by design, so only sustained time there matters.
+  threshold(out, cpuTemp, {
+    key: 'cpu-temp', category: 'system', high: 95, low: 85, holdSec: 300, urgent: true,
+    title: 'CPU running hot', body: `${cpuTemp}°C for 5 minutes`,
+  });
+  for (const x of sensors.filter((x) => x.chip.startsWith('nvme') && x.label === 'Composite')) {
+    threshold(out, x.tempC, {
+      key: `temp:${x.chip}`, category: 'system', high: 75, low: 65, holdSec: 120, urgent: true,
+      title: 'NVMe drive running hot', body: `${x.chip} at ${x.tempC}°C`,
+    });
+  }
+  if (s.hardware.gpu?.available) {
+    threshold(out, s.hardware.gpu.tempC, {
+      key: 'gpu-temp', category: 'system', high: 85, low: 75, holdSec: 120, urgent: true,
+      title: 'GPU running hot', body: `${s.hardware.gpu.tempC}°C`,
+    });
+  }
+
+  const t3 = s.t3.service;
+  out.push({
+    key: 't3-down', category: 'system', raise: !t3.active, clear: t3.active, holdSec: 60, urgent: true,
+    title: 'T3 Code is down', body: `t3code.service is ${t3.state}`,
+    recovery: { title: 'T3 Code is back', body: 't3code.service is running again' },
+  });
+}
+
+function storageConditions(s, out) {
+  for (const f of s.storage.filesystems) {
+    if (!f.filesystem.startsWith('/dev/')) continue;
+    const body = `${f.mount} is ${pct(f.usedPct)} full, ${gb(f.availBytes)} free`;
+    threshold(out, f.usedPct, {
+      key: `disk:${f.mount}`, category: 'storage', high: 90, low: 87, holdSec: 60,
+      title: 'Disk filling up', body,
+    });
+    threshold(out, f.usedPct, {
+      key: `disk-critical:${f.mount}`, category: 'storage', high: 96, low: 93, holdSec: 30, urgent: true,
+      title: 'Disk almost full', body,
+    });
+  }
+}
+
+function limitConditions(s, out) {
+  for (const a of s.limits?.accounts || []) {
+    const name = a.subtitle ? `${a.label} (${a.subtitle})` : a.label;
+    const authBroken = Boolean(a.stale && a.note && /HTTP 40[13]|missing credentials/.test(a.note));
+    out.push({
+      key: `limit-auth:${a.id}`, category: 'limits', raise: authBroken, clear: !a.stale, holdSec: 900,
+      title: `${name} needs signing in`, body: `Usage check failing: ${a.note}`,
+    });
+    if (!a.updatedAt) continue;
+
+    const windows = [
+      ['session', '5-hour', a.sessionUsedPct, a.sessionResetsAt],
+      ['weekly', 'weekly', a.weeklyUsedPct, a.weeklyResetsAt],
+    ];
+    const full = windows.filter(([, , used]) => used >= 100);
+    const reached = Boolean(a.limitReached) || full.length > 0;
+    out.push({
+      key: `limit:${a.id}`, category: 'limits', raise: reached, clear: !reached, holdSec: 0,
+      title: `${name} hit its limit`,
+      body: full.length ? full.map(([, label, , resets]) => `${label} limit used up${resetText(resets)}`).join('; ') : 'Requests are being refused',
+      recovery: { title: `${name} is available again`, body: 'Its usage limit has reset' },
+    });
+    for (const [id, label, used, resets] of windows) {
+      if (!Number.isFinite(used)) continue;
+      out.push({
+        key: `limit-near:${a.id}:${id}`, category: 'limits', raise: used >= 90 && used < 100, clear: used < 85, holdSec: 0,
+        title: `${name} at ${pct(used)}`, body: `${label} limit nearly used up${resetText(resets)}`,
+      });
+    }
+  }
+}
+
+function resetText(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const when = new Date(t).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return `, resets ${when}`;
+}
+
+function runnerConditions(s, out) {
+  for (const r of s.runners?.runners || []) {
+    out.push({
+      key: `runner-down:${r.name}`, category: 'runners', raise: !r.service.active, clear: r.service.active, holdSec: 60, urgent: true,
+      title: `Runner ${r.name} is down`, body: `Service is ${r.service.activeState} (${r.service.subState})`,
+      recovery: { title: `Runner ${r.name} is back`, body: 'Service is running again' },
+    });
+    if (r.github) {
+      const offline = r.service.active && r.github.status !== 'online';
+      out.push({
+        key: `runner-offline:${r.name}`, category: 'runners', raise: offline, clear: r.github.status === 'online', holdSec: 180,
+        title: `Runner ${r.name} is offline on GitHub`, body: 'The service is running but GitHub cannot see it',
+      });
+    }
+  }
+}
+
+function dockerConditions(s, out, { dockerSeen }) {
+  const d = s.docker;
+  if (!d) return;
+  if (dockerSeen) {
+    out.push({
+      key: 'docker-down', category: 'docker', raise: !d.available, clear: d.available, holdSec: 120,
+      title: 'Docker is not responding', body: '`docker ps` is failing',
+    });
+  }
+  for (const c of d.problems || []) {
+    out.push({
+      key: `container:${c.name}`, category: 'docker', raise: true, clear: false, holdSec: 120,
+      title: `Container ${c.name} is ${c.state === 'restarting' ? 'crash-looping' : 'unhealthy'}`, body: `${c.image} · ${c.status}`,
+    });
+  }
+}
+
+export function evaluateConditions(snapshot, context = {}) {
+  const out = [];
+  systemConditions(snapshot, out);
+  storageConditions(snapshot, out);
+  limitConditions(snapshot, out);
+  runnerConditions(snapshot, out);
+  dockerConditions(snapshot, out, context);
+  return out;
+}
+
+// Failed CI jobs from the runner diagnostics.
+export function runnerEvents(snapshot) {
+  const out = [];
+  for (const r of snapshot.runners?.runners || []) {
+    const job = r.lastJob;
+    if (!job || job.result.toLowerCase() !== 'failed') continue;
+    out.push({
+      id: `job:${r.name}:${job.finishedAt}`, at: job.finishedAt, category: 'runners',
+      title: `CI job failed: ${job.name}`, body: `${r.repo || 'GitHub'} on ${r.name}`,
+    });
+  }
+  return out;
+}
