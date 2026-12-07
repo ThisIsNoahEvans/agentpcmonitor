@@ -93,7 +93,7 @@ History is stored in `$APM_DATA_DIR/history/` as three small NDJSON files: 5-sec
 
 Every 5 minutes the monitor samples each disk's usage and each AI limit window's usage (kept in `forecast-series.json` in `APM_DATA_DIR`, 14 days for disks and 8 days for limits). A robust Theil-Sen trend gives an ETA, shown on the Storage and AI limits cards. Nothing is shown when there is too little data (disks need 3 hours, session limits 20 minutes), when the trend is flat or falling, or just after a cleanup or limit reset, since only data after the last drop counts. Limit ETAs appear only when the limit would be hit before it resets.
 
-### Usage budgets
+## Usage budgets
 
 Optional, set in `.env`. Values are tokens (input + output + cache writes; cache reads excluded) and accept `k`/`m`/`b` suffixes. A budget alert fires once when passed, and again only after usage drops back under 90% of it. It uses the "AI limits" notification category.
 
