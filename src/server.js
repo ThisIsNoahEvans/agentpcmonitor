@@ -21,7 +21,9 @@ import { annotateAgentHealth } from './collectors/agentHealth.js';
 import { collectT3 } from './collectors/t3.js';
 import { collectWorktrees } from './collectors/worktrees.js';
 import { getTimeline, recordLoad } from './collectors/timeline.js';
+import { createHistory, METRICS, RANGES } from './history/store.js';
 import { createNotifier } from './notify/index.js';
+import { DATA_DIR } from './notify/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -86,6 +88,10 @@ function broadcastSse(eventName, dataObj) {
     }
   }
 }
+
+const metricsHistory = createHistory({ dir: path.join(DATA_DIR, 'history') });
+const historyEnabled = process.env.APM_HISTORY !== 'off';
+if (historyEnabled) await metricsHistory.load().catch((err) => console.error('[history] load failed:', err.message));
 
 const notifier = await createNotifier({
   onAlerts(payload) {
@@ -187,6 +193,25 @@ async function sampleOnce({ forceActive = false } = {}) {
       rootDiskPct: rootFs ? rootFs.usedPct : null,
     };
 
+    if (historyEnabled) {
+      const gpu = hardware.gpu?.available ? hardware.gpu : null;
+      metricsHistory.record({
+        cpu: point.cpuPct,
+        mem: point.memPct,
+        swap: point.swapPct,
+        gpu: gpu ? (gpu.utilPct ?? 0) : null,
+        gpuMem: gpu?.memTotalMB ? (gpu.memUsedMB / gpu.memTotalMB) * 100 : null,
+        gpuTemp: point.gpuTempC,
+        cpuTemp: cpuTempC,
+        disk: point.rootDiskPct,
+        rx: point.rxBps,
+        tx: point.txBps,
+        diskRead: point.diskReadBps,
+        diskWrite: point.diskWriteBps,
+        agents: point.agents,
+      }, ts);
+    }
+
     history.push(point);
     if (history.length > MAX_HISTORY) history.shift();
 
@@ -264,6 +289,7 @@ const STATIC_FILES = new Map([
   ['/alerts.js', path.join(PUBLIC_DIR, 'alerts.js')],
   ['/worktrees.js', path.join(PUBLIC_DIR, 'worktrees.js')],
   ['/timeline.js', path.join(PUBLIC_DIR, 'timeline.js')],
+  ['/history.js', path.join(PUBLIC_DIR, 'history.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -411,6 +437,16 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/timeline') {
     const range = url.searchParams.get('range') === '7d' ? 7 * 86_400_000 : 86_400_000;
     return sendJson(req, res, 200, await getTimeline(range));
+  }
+
+  if (req.method === 'GET' && pathname === '/api/history') {
+    try {
+      const metric = url.searchParams.get('metric') || '';
+      const range = url.searchParams.get('range') || '1h';
+      return sendJson(req, res, 200, { ...metricsHistory.query(metric, range), metrics: METRICS, ranges: Object.keys(RANGES) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/runners') {
