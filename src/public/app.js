@@ -38,7 +38,7 @@ function barColorClass(pct) {
 
 function renderSparkline(svgEl, values, color, maxVal = 100) {
   const w = 240;
-  const h = 54;
+  const h = 44;
   if (!values.length) {
     svgEl.innerHTML = '';
     return;
@@ -68,10 +68,10 @@ function escapeHtml(s) {
 
 function renderProcesses() {
   if (!latestSnapshot) return;
-  const list = procMode === 'cpu' ? latestSnapshot.processes.topCpu : latestSnapshot.processes.topMem;
+  const list = (procMode === 'cpu' ? latestSnapshot.processes.topCpu : latestSnapshot.processes.topMem).slice(0, 10);
   const body = $('procs-body');
   if (!list || !list.length) {
-    body.innerHTML = '<tr><td colspan="5" class="empty">No process data</td></tr>';
+    body.innerHTML = '<tr><td colspan="4" class="empty">No process data</td></tr>';
     return;
   }
   body.innerHTML = list
@@ -83,7 +83,6 @@ function renderProcesses() {
           <strong>${escapeHtml(p.comm)}</strong>
           <span class="proc-cmd" title="${escapeHtml(p.cmd)}">${escapeHtml(p.cmd)}</span>
         </td>
-        <td>${escapeHtml(p.user)}</td>
         <td class="num">${p.cpuPct.toFixed(1)}%</td>
         <td class="num">${fmtBytes(p.rssBytes)}</td>
       </tr>`
@@ -149,50 +148,34 @@ function renderRunners(runnersData) {
   }
 
   if (!runners.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">No self-hosted runners configured</td></tr>';
+    body.innerHTML = '<tr><td colspan="5" class="empty">No self-hosted runners configured</td></tr>';
     return;
   }
 
   body.innerHTML = runners
     .map((r) => {
-      const svcTag = r.service.active
-        ? `<span class="state-tag state-ok">active</span>`
-        : `<span class="state-tag state-err">${escapeHtml(r.service.activeState)}</span>`;
-      const restartNote =
-        r.service.nRestarts > 0 || r.journalErrorCount > 0
-          ? `<span class="job-sub warn-text">${r.service.nRestarts} restarts · ${r.journalErrorCount} err(24h)</span>`
-          : `<span class="job-sub">0 restarts</span>`;
-
+      const dotClass = r.service.active ? 'svc-dot' : 'svc-dot down';
       const busyTag = r.busy
         ? `<span class="state-tag state-busy">busy</span>`
         : `<span class="state-tag state-idle">idle</span>`;
-      const ghNote = r.github
-        ? `<span class="job-sub">GH: ${escapeHtml(r.github.status)}${r.github.busy ? ' · busy' : ''}</span>`
-        : '';
 
-      let jobCell = '<span class="job-sub">No jobs logged yet</span>';
+      let jobCell = '<span class="job-sub">—</span>';
       if (r.busy && r.currentJob) {
-        const lastNote = r.lastJob
-          ? `Last: ${r.lastJob.name} (${r.lastJob.result}, ${fmtRelative(r.lastJob.finishedAt)})`
-          : '';
-        jobCell = `<strong>${escapeHtml(r.currentJob)}</strong><span class="job-sub">${escapeHtml(lastNote)}</span>`;
+        jobCell = `<strong>${escapeHtml(r.currentJob)}</strong>`;
       } else if (r.lastJob) {
         const resClass = r.lastJob.result.toLowerCase() === 'succeeded' ? '' : 'warn-text';
-        jobCell = `<span>${escapeHtml(r.lastJob.name)}</span><span class="job-sub ${resClass}">${escapeHtml(r.lastJob.result)} · ${fmtRelative(r.lastJob.finishedAt)}${r.recentFailures > 0 ? ` · ${r.recentFailures} failed` : ''}</span>`;
+        jobCell = `<span>${escapeHtml(r.lastJob.name)}</span><span class="job-sub ${resClass}">${escapeHtml(r.lastJob.result)} · ${fmtRelative(r.lastJob.finishedAt)}</span>`;
       }
-
-      const workClass = r.workWarn ? 'num warn-text' : 'num';
 
       return `
         <tr>
           <td>
-            <strong>${escapeHtml(r.name)}</strong>
-            <span class="job-sub mono">${escapeHtml(r.scopeKind === 'org' ? `org: ${r.repo}` : (r.repo || r.agentName))}</span>
+            <span class="${dotClass}" title="service: ${escapeHtml(r.service.activeState)}"></span><strong>${escapeHtml(r.name)}</strong>
+            ${r.service.nRestarts > 0 ? `<span class="job-sub warn-text">${r.service.nRestarts} restarts</span>` : ''}
           </td>
-          <td>${svcTag}${restartNote}</td>
-          <td>${busyTag}${ghNote}</td>
+          <td>${busyTag}</td>
           <td>${jobCell}</td>
-          <td class="${workClass}">${fmtBytes(r.workBytes)}</td>
+          <td class="num">${fmtBytes(r.workBytes)}</td>
           <td class="num">${fmtBytes(r.service.memoryBytes)}</td>
         </tr>`;
     })
@@ -210,17 +193,17 @@ function renderDocker(docker) {
     pill.className = 'pill pill-muted';
     summary.textContent = 'daemon unavailable';
     dfMeta.textContent = '';
-    dfBody.innerHTML = '<tr><td colspan="5" class="empty">Docker daemon not reachable</td></tr>';
+    dfBody.innerHTML = '<tr><td colspan="4" class="empty">Docker daemon not reachable</td></tr>';
     return;
   }
 
   pill.textContent = `Docker: ${docker.running} / ${docker.total}`;
   pill.className = `pill ${docker.running > 0 ? 'pill-ok' : 'pill-muted'}`;
   summary.textContent = `${docker.running} running · ${docker.total} total`;
-  dfMeta.textContent = docker.dfUpdatedAt ? `updated ${new Date(docker.dfUpdatedAt).toLocaleTimeString()}` : '';
+  dfMeta.textContent = docker.dfUpdatedAt ? new Date(docker.dfUpdatedAt).toLocaleTimeString() : '';
 
   if (!docker.df || !docker.df.length) {
-    dfBody.innerHTML = '<tr><td colspan="5" class="empty">Loading docker system df…</td></tr>';
+    dfBody.innerHTML = '<tr><td colspan="4" class="empty">Loading docker system df…</td></tr>';
     return;
   }
 
@@ -230,7 +213,6 @@ function renderDocker(docker) {
       <tr>
         <td><strong>${escapeHtml(row.type)}</strong></td>
         <td class="num">${row.totalCount}</td>
-        <td class="num">${row.active}</td>
         <td class="num">${escapeHtml(row.size)}</td>
         <td class="num">${escapeHtml(row.reclaimable)}</td>
       </tr>`
@@ -252,11 +234,33 @@ function fmtResetIn(iso) {
   return `resets ${m}m`;
 }
 
-function limitBarClass(pct) {
-  if (pct == null) return 'bar-cyan';
-  if (pct >= 90) return 'bar-red';
-  if (pct >= 70) return 'bar-amber';
-  return 'bar-green';
+function ringStrokeColor(pct) {
+  if (pct == null) return '#475569';
+  if (pct >= 90) return '#f87171';
+  if (pct >= 70) return '#fbbf24';
+  return '#34d399';
+}
+
+function renderRingGauge(label, pct, resetIso) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  const clamped = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const offset = c * (1 - clamped / 100);
+  const stroke = ringStrokeColor(pct);
+  const valText = pct == null ? '—' : `${pct}%`;
+  const resetText = fmtResetIn(resetIso) || '—';
+
+  return `
+    <div class="ring-box">
+      <svg class="ring-svg" viewBox="0 0 66 66">
+        <circle class="ring-bg" cx="33" cy="33" r="${r}" />
+        <circle class="ring-arc" cx="33" cy="33" r="${r}" stroke="${stroke}"
+          stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" />
+        <text class="ring-text" x="33" y="33">${valText}</text>
+      </svg>
+      <span class="ring-label">${label}</span>
+      <span class="ring-reset">${escapeHtml(resetText)}</span>
+    </div>`;
 }
 
 function renderLimits(limits) {
@@ -285,10 +289,10 @@ function renderLimits(limits) {
   }
 
   meta.textContent = refreshing
-    ? 'Refreshing provider usage…'
+    ? 'Refreshing…'
     : updatedAt
-      ? `Cached 5m · updated ${new Date(updatedAt).toLocaleTimeString()}`
-      : 'Waiting for first check…';
+      ? `Cached 5m · ${new Date(updatedAt).toLocaleTimeString()}`
+      : 'Waiting…';
 
   grid.innerHTML = accounts
     .map((a) => {
@@ -303,26 +307,9 @@ function renderLimits(limits) {
         badge = '<span class="state-tag state-err">err</span>';
       }
 
-      const meter = (label, pct, resetIso) => {
-        const valText = pct == null ? '—' : `${pct}%`;
-        const resetText = fmtResetIn(resetIso);
-        const width = pct == null ? 0 : Math.min(100, pct);
-        return `
-          <div class="limit-meter">
-            <div class="limit-meter-row">
-              <span class="limit-meter-label">${label}</span>
-              <span class="limit-meter-val">${valText}</span>
-            </div>
-            <div class="bar-track"><div class="bar-fill ${limitBarClass(pct)}" style="width:${width}%"></div></div>
-            ${resetText ? `<span class="limit-reset">${escapeHtml(resetText)}</span>` : ''}
-          </div>`;
-      };
-
       const noteHtml = a.note
         ? `<div class="limit-note">${a.stale && a.updatedAt ? 'Cached · ' : ''}${escapeHtml(a.note)}</div>`
-        : a.extraUsageEnabled
-          ? '<div class="limit-note">Extra usage enabled</div>'
-          : '';
+        : '';
 
       return `
         <div class="limit-card ${a.limitReached ? 'is-limited' : ''}">
@@ -333,8 +320,10 @@ function renderLimits(limits) {
             </div>
             ${badge}
           </div>
-          ${meter('5h session', a.sessionUsedPct, a.sessionResetsAt)}
-          ${meter('7d weekly', a.weeklyUsedPct, a.weeklyResetsAt)}
+          <div class="limit-rings">
+            ${renderRingGauge('5h session', a.sessionUsedPct, a.sessionResetsAt)}
+            ${renderRingGauge('7d weekly', a.weeklyUsedPct, a.weeklyResetsAt)}
+          </div>
           ${noteHtml}
         </div>`;
     })
@@ -490,13 +479,14 @@ function renderSnapshot(snap) {
         .join('')
     : '<span class="subline">Calculating directory sizes…</span>';
 
-  // Per-core CPU
+  // Per-core CPU (12x2 compact heatmap)
   $('cores-summary').textContent = `${system.cpu.cores} threads`;
   $('cores-grid').innerHTML = system.cpu.perCorePct
     .map(
       (pct, idx) => `
-      <div class="core-cell">
-        <div class="core-top"><span>C${idx}</span><span>${Math.round(pct)}%</span></div>
+      <div class="core-cell" title="Thread ${idx}: ${pct}%">
+        <span class="core-top">C${idx}</span>
+        <span class="core-pct">${Math.round(pct)}%</span>
         <div class="bar-track"><div class="bar-fill ${barColorClass(pct)}" style="width:${Math.min(100, pct)}%"></div></div>
       </div>`
     )

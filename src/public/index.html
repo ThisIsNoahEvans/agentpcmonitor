@@ -5,18 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent PC Monitor</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css?v=4">
+  <link rel="stylesheet" href="/style.css?v=5">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
       <img src="/icon.svg" alt="" class="brand-icon">
-      <div>
-        <div class="brand-row">
-          <h1>Agent PC Monitor</h1>
-          <span id="host-badge" class="pill pill-muted">—</span>
-        </div>
-        <div id="host-sub" class="subline">Connecting to telemetry stream…</div>
+      <div class="brand-group">
+        <h1>Agent PC Monitor</h1>
+        <span id="host-badge" class="pill pill-muted">—</span>
+        <span id="host-sub" class="subline">Connecting…</span>
       </div>
     </div>
     <div class="topbar-right">
@@ -29,7 +27,7 @@
   </header>
 
   <main class="container">
-    <!-- Top KPI Row -->
+    <!-- Row 1: Hardware KPIs -->
     <section class="kpi-grid">
       <article class="card kpi-card">
         <div class="card-head">
@@ -40,7 +38,7 @@
           <span id="cpu-pct" class="kpi-value">—%</span>
           <span id="cpu-freq" class="kpi-unit">— MHz</span>
         </div>
-        <div class="chart-wrap"><svg id="chart-cpu" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="chart-wrap"><svg id="chart-cpu" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
         <div class="kpi-foot">
           <span id="cpu-model" class="truncate">—</span>
           <span id="cpu-load" class="mono">load —</span>
@@ -56,7 +54,7 @@
           <span id="mem-pct" class="kpi-value">—%</span>
           <span id="mem-ratio" class="kpi-unit">— / —</span>
         </div>
-        <div class="chart-wrap"><svg id="chart-mem" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="chart-wrap"><svg id="chart-mem" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
         <div class="mini-bar-row">
           <span class="mini-label">Swap</span>
           <div class="bar-track"><div id="swap-bar" class="bar-fill bar-amber" style="width:0%"></div></div>
@@ -77,7 +75,7 @@
           <span id="gpu-pct" class="kpi-value">—%</span>
           <span id="gpu-power" class="kpi-unit">— W</span>
         </div>
-        <div class="chart-wrap"><svg id="chart-gpu" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="chart-wrap"><svg id="chart-gpu" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
         <div class="mini-bar-row">
           <span class="mini-label">VRAM</span>
           <div class="bar-track"><div id="vram-bar" class="bar-fill bar-purple" style="width:0%"></div></div>
@@ -121,175 +119,174 @@
       </article>
     </section>
 
-    <!-- AI Model Provider Limits -->
-    <section class="card" id="limits-section">
+    <!-- Row 2: AI Provider Limits (Visual Donut Ring Gauges) -->
+    <section class="card compact-card" id="limits-section">
       <div class="card-head">
-        <div>
+        <div class="head-inline">
           <h2>AI Provider Limits</h2>
-          <div id="limits-meta" class="subline">Checking Claude, Codex &amp; Antigravity quotas…</div>
+          <span id="limits-meta" class="subline">Checking Claude, Codex &amp; Antigravity quotas…</span>
         </div>
-        <div class="btn-group">
-          <button id="btn-refresh-limits" class="btn btn-ghost" type="button">Refresh</button>
-        </div>
+        <button id="btn-refresh-limits" class="btn btn-ghost" type="button">Refresh</button>
       </div>
       <div id="limits-grid" class="limits-grid"></div>
     </section>
 
-    <!-- GitHub Actions Self-Hosted Runners -->
-    <section class="card" id="runners-section">
-      <div class="card-head">
-        <div>
-          <h2>GitHub Runners</h2>
-          <div id="runners-meta" class="subline">Discovering ~/actions-runner/*/.runner…</div>
-        </div>
-        <div class="btn-group">
-          <span id="runners-work-badge" class="badge">_work —</span>
-          <span id="runners-count-badge" class="badge">0 runners</span>
-        </div>
-      </div>
-
-      <div id="runners-alerts" class="alert-stack hidden"></div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Runner</th>
-              <th>Service</th>
-              <th>State</th>
-              <th>Current / Last Job</th>
-              <th class="num">_work</th>
-              <th class="num">RAM</th>
-            </tr>
-          </thead>
-          <tbody id="runners-body">
-            <tr><td colspan="6" class="empty">No self-hosted runners configured</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- T3 Code + Storage -->
-    <section class="two-col">
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2>T3 Code &amp; Active Agents</h2>
-            <div id="t3-service-meta" class="subline">Checking t3code.service…</div>
-          </div>
-          <span id="agent-count-badge" class="badge">0 agents</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Provider</th>
-                <th>Model</th>
-                <th>Workspace</th>
-                <th class="num">CPU</th>
-                <th class="num">RAM</th>
-              </tr>
-            </thead>
-            <tbody id="agents-body">
-              <tr><td colspan="5" class="empty">No active agent processes detected</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="section-divider">
-          <span class="section-label">Worktrees (<span id="wt-total">0</span>)</span>
-          <div id="wt-chips" class="chip-list"></div>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2>Storage &amp; Hygiene</h2>
-            <div id="storage-scan-meta" class="subline">Scanning directories…</div>
-          </div>
-          <div class="btn-group">
-            <button id="btn-refresh-storage" class="btn btn-ghost" type="button">Rescan</button>
-            <button id="btn-dry-cleanup" class="btn btn-ghost" type="button">Dry Run</button>
-            <button id="btn-run-cleanup" class="btn btn-primary" type="button">Safe Cleanup</button>
-          </div>
-        </div>
-
-        <div id="cleanup-banner" class="banner hidden"></div>
-
-        <div id="fs-list" class="fs-list"></div>
-
-        <div class="section-divider">
-          <span class="section-label">Top T3 &amp; Cache Directories</span>
-          <div id="dir-breakdown" class="breakdown-list"></div>
-        </div>
-
-        <div class="section-divider">
+    <!-- Row 3: Full-Screen 3-Column Bento -->
+    <section class="bento-3">
+      <!-- Column 1: GitHub Runners + CPU Threads & Sensors -->
+      <div class="bento-col">
+        <article class="card compact-card" id="runners-section">
           <div class="card-head">
-            <span class="section-label">Docker (<span id="docker-containers-summary">—</span>)</span>
-            <span id="docker-df-meta" class="subline"></span>
+            <div class="head-inline">
+              <h2>GitHub Runners</h2>
+              <span id="runners-meta" class="subline">Discovering…</span>
+            </div>
+            <div class="btn-group">
+              <span id="runners-work-badge" class="badge">_work —</span>
+              <span id="runners-count-badge" class="badge">0/0</span>
+            </div>
           </div>
+
+          <div id="runners-alerts" class="alert-stack hidden"></div>
+
           <div class="table-wrap">
-            <table>
+            <table class="compact-table">
               <thead>
                 <tr>
-                  <th>Type</th>
-                  <th class="num">Total</th>
-                  <th class="num">Active</th>
-                  <th class="num">Size</th>
-                  <th class="num">Reclaimable</th>
+                  <th>Runner</th>
+                  <th>State</th>
+                  <th>Job</th>
+                  <th class="num">_work</th>
+                  <th class="num">RAM</th>
                 </tr>
               </thead>
-              <tbody id="docker-df-body">
-                <tr><td colspan="5" class="empty">Checking Docker…</td></tr>
+              <tbody id="runners-body">
+                <tr><td colspan="5" class="empty">No self-hosted runners configured</td></tr>
               </tbody>
             </table>
           </div>
-        </div>
-      </article>
-    </section>
+        </article>
 
-    <!-- Cores/Sensors + Top Processes -->
-    <section class="two-col">
-      <article class="card">
-        <div class="card-head">
-          <h2>CPU Threads &amp; Thermals</h2>
-          <span id="cores-summary" class="badge">— threads</span>
-        </div>
-        <div id="cores-grid" class="cores-grid"></div>
-        <div class="section-divider">
-          <span class="section-label">Hardware Sensors</span>
-          <div id="sensors-grid" class="sensors-grid"></div>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <h2>Top Processes</h2>
-          <div class="segmented" role="tablist">
-            <button id="tab-cpu" class="seg-btn active" type="button">By CPU</button>
-            <button id="tab-mem" class="seg-btn" type="button">By RAM</button>
+        <article class="card compact-card">
+          <div class="card-head">
+            <h2>CPU Threads &amp; Thermals</h2>
+            <span id="cores-summary" class="badge">— threads</span>
           </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th class="num">PID</th>
-                <th>Process</th>
-                <th>User</th>
-                <th class="num">CPU%</th>
-                <th class="num">RAM</th>
-              </tr>
-            </thead>
-            <tbody id="procs-body">
-              <tr><td colspan="5" class="empty">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </article>
+          <div id="cores-grid" class="cores-grid"></div>
+          <div class="section-divider">
+            <div id="sensors-grid" class="sensors-grid"></div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Column 2: T3 Code Agents + Top Processes -->
+      <div class="bento-col">
+        <article class="card compact-card">
+          <div class="card-head">
+            <div class="head-inline">
+              <h2>T3 Code</h2>
+              <span id="t3-service-meta" class="subline">Checking…</span>
+            </div>
+            <span id="agent-count-badge" class="badge">0 agents</span>
+          </div>
+          <div class="table-wrap scroll-md">
+            <table class="compact-table">
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>Model</th>
+                  <th>Workspace</th>
+                  <th class="num">CPU</th>
+                  <th class="num">RAM</th>
+                </tr>
+              </thead>
+              <tbody id="agents-body">
+                <tr><td colspan="5" class="empty">No active agent processes</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="section-divider">
+            <span class="section-label">Worktrees (<span id="wt-total">0</span>)</span>
+            <div id="wt-chips" class="chip-list"></div>
+          </div>
+        </article>
+
+        <article class="card compact-card">
+          <div class="card-head">
+            <h2>Top Processes</h2>
+            <div class="segmented" role="tablist">
+              <button id="tab-cpu" class="seg-btn active" type="button">CPU</button>
+              <button id="tab-mem" class="seg-btn" type="button">RAM</button>
+            </div>
+          </div>
+          <div class="table-wrap scroll-md">
+            <table class="compact-table">
+              <thead>
+                <tr>
+                  <th class="num">PID</th>
+                  <th>Process</th>
+                  <th class="num">CPU%</th>
+                  <th class="num">RAM</th>
+                </tr>
+              </thead>
+              <tbody id="procs-body">
+                <tr><td colspan="4" class="empty">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <!-- Column 3: Storage, Directories, Docker & Hygiene -->
+      <div class="bento-col">
+        <article class="card compact-card full-height">
+          <div class="card-head">
+            <div class="head-inline">
+              <h2>Storage &amp; Hygiene</h2>
+              <span id="storage-scan-meta" class="subline">Scanning…</span>
+            </div>
+            <div class="btn-group">
+              <button id="btn-refresh-storage" class="btn btn-ghost" type="button">Rescan</button>
+              <button id="btn-dry-cleanup" class="btn btn-ghost" type="button">Dry Run</button>
+              <button id="btn-run-cleanup" class="btn btn-primary" type="button">Clean</button>
+            </div>
+          </div>
+
+          <div id="cleanup-banner" class="banner hidden"></div>
+
+          <div id="fs-list" class="fs-list"></div>
+
+          <div class="section-divider">
+            <span class="section-label">Top Directories</span>
+            <div id="dir-breakdown" class="breakdown-list"></div>
+          </div>
+
+          <div class="section-divider">
+            <div class="card-head">
+              <span class="section-label">Docker (<span id="docker-containers-summary">—</span>)</span>
+              <span id="docker-df-meta" class="subline"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="compact-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th class="num">Cnt</th>
+                    <th class="num">Size</th>
+                    <th class="num">Reclaim</th>
+                  </tr>
+                </thead>
+                <tbody id="docker-df-body">
+                  <tr><td colspan="4" class="empty">Checking Docker…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </div>
     </section>
   </main>
 
-  <script type="module" src="/app.js?v=4"></script>
+  <script type="module" src="/app.js?v=5"></script>
 </body>
 </html>

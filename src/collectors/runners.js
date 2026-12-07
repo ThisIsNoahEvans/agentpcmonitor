@@ -367,13 +367,6 @@ export async function collectRunners() {
         message: `${r.name} has restarted ${r.service.nRestarts} time(s)`,
       });
     }
-    if (r.workWarn) {
-      alerts.push({
-        severity: 'warn',
-        runner: r.name,
-        message: `${r.name} _work is ${(r.workBytes / (1024 ** 3)).toFixed(1)} GB`,
-      });
-    }
     if (r.github && r.github.status !== 'online' && r.service.active) {
       alerts.push({
         severity: 'warn',
@@ -381,14 +374,6 @@ export async function collectRunners() {
         message: `${r.name} reports ${r.github.status} on GitHub`,
       });
     }
-  }
-
-  if (totalWorkBytes >= TOTAL_WORK_WARN_BYTES) {
-    alerts.push({
-      severity: 'warn',
-      runner: 'all',
-      message: `Total runner _work usage is ${(totalWorkBytes / (1024 ** 3)).toFixed(1)} GB`,
-    });
   }
 
   return {
