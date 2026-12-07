@@ -2,12 +2,22 @@ const $ = (id) => document.getElementById(id);
 
 let history = [];
 let snap = null;
+let revs = { limits: -1, runners: -1, t3: -1, processes: -1, storage: -1, docker: -1 };
+const renderedRevs = { limits: -2, runners: -2, t3: -2, processes: -2, storage: -2, docker: -2 };
+let lastTimeBucket = -1;
+let lastHostSub = '';
+let lastChipsKey = '';
 let procMode = 'cpu';
+let rafPending = false;
 
 const C = { cpu: '#4cc9f0', mem: '#3ddc97', gpu: '#a78bfa', disk: '#f59e0b', ok: '#3ddc97', warn: '#f5b942', bad: '#ff6b6b' };
 
 const esc = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function setText(el, val) {
+  if (el && el.textContent !== val) el.textContent = val;
+}
 
 function fmtBytes(b) {
   if (!Number.isFinite(b) || b < 0) return '0 B';
@@ -38,19 +48,46 @@ function resetIn(iso) {
 }
 const level = (p) => (p >= 90 ? C.bad : p >= 70 ? C.warn : null);
 
-function spark(values, color, max = 100) {
-  const w = 300, h = 64;
-  if (values.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}"></svg>`;
-  const n = values.length;
-  const pts = values.map((v, i) => `${((i / (n - 1)) * w).toFixed(1)},${(h - 2 - (Math.min(max, Math.max(0, v || 0)) / max) * (h - 6)).toFixed(1)}`).join(' ');
+const bar = (pct, color) => `<div class="bar"><span style="width:${Math.min(100, Math.max(0, pct)).toFixed(1)}%;background:${color}"></span></div>`;
+
+function sparkShell(color) {
   const id = `g${color.slice(1)}`;
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+  return `<svg class="spark" viewBox="0 0 300 64" preserveAspectRatio="none">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-    <polygon points="0,${h} ${pts} ${w},${h}" fill="url(#${id})"/>
-    <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    <polygon points="" fill="url(#${id})"/>
+    <polyline points="" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
   </svg>`;
 }
-const bar = (pct, color) => `<div class="bar"><span style="width:${Math.min(100, Math.max(0, pct)).toFixed(1)}%;background:${color}"></span></div>`;
+
+function updateSpark(poly, area, key, max = 100) {
+  const n = history.length;
+  if (n < 2) return;
+  const w = 300, h = 64;
+  let pts = '';
+  const denom = n - 1;
+  for (let i = 0; i < n; i++) {
+    const v = history[i][key] || 0;
+    const clamped = v > max ? max : v < 0 ? 0 : v;
+    const x = ((i / denom) * w).toFixed(1);
+    const y = (h - 2 - (clamped / max) * (h - 6)).toFixed(1);
+    pts += i === 0 ? `${x},${y}` : ` ${x},${y}`;
+  }
+  poly.setAttribute('points', pts);
+  area.setAttribute('points', `0,${h} ${pts} ${w},${h}`);
+}
+
+function updateBarSpan(span, pct, color) {
+  const clamped = Math.min(100, Math.max(0, pct || 0));
+  const scale = (clamped / 100).toFixed(3);
+  if (span.dataset.s !== scale) {
+    span.dataset.s = scale;
+    span.style.transform = `scaleX(${scale})`;
+  }
+  if (span.dataset.c !== color) {
+    span.dataset.c = color;
+    span.style.background = color;
+  }
+}
 
 function ring(pct, label, resetIso) {
   const r = 42, c = 2 * Math.PI * r;
@@ -68,52 +105,198 @@ function ring(pct, label, resetIso) {
   </div>`;
 }
 
-/* ---------- sections ---------- */
+/* ---------- Persistent hero DOM (mounted once, updated in-place) ---------- */
+
+let heroMounted = null;
+
+function mountHero(coreCount, gpuAvailable, hasNvme) {
+  const cpuCard = $('m-cpu');
+  cpuCard.innerHTML = `
+    <div class="label"><span>CPU</span><span class="temp" data-r="temp"></span></div>
+    <div class="value num"><span data-r="val">0</span><small>%</small></div>
+    ${sparkShell(C.cpu)}
+    <div class="cores" data-r="cores"></div>
+    <div class="foot"><span data-r="info"></span><span>load <b class="num" data-r="load"></b></span></div>`;
+  const coresWrap = cpuCard.querySelector('[data-r="cores"]');
+  coresWrap.style.gridTemplateColumns = `repeat(${Math.max(1, coreCount)}, 1fr)`;
+  const coreSpans = [];
+  for (let i = 0; i < coreCount; i++) {
+    const sp = document.createElement('span');
+    sp.className = 'core-bar';
+    coresWrap.appendChild(sp);
+    coreSpans.push(sp);
+  }
+
+  const memCard = $('m-mem');
+  memCard.innerHTML = `
+    <div class="label"><span>Memory</span><span class="temp" data-r="free"></span></div>
+    <div class="value num"><span data-r="val">0</span><small data-r="sub"></small></div>
+    ${sparkShell(C.mem)}
+    <div class="barrow"><span>Swap</span><div class="bar"><span class="bar-fill" data-r="swapBar"></span></div><span class="num" data-r="swapVal"></span></div>
+    <div class="foot"><span>cache <b data-r="cache"></b></span><span>tmpfs <b data-r="tmpfs"></b></span></div>`;
+
+  const gpuCard = $('m-gpu');
+  let gpuRefs = { available: gpuAvailable };
+  if (gpuAvailable) {
+    gpuCard.innerHTML = `
+      <div class="label"><span>GPU</span><span class="temp" data-r="temp"></span></div>
+      <div class="value num"><span data-r="val">0</span><small data-r="pwr"></small></div>
+      ${sparkShell(C.gpu)}
+      <div class="barrow"><span>VRAM</span><div class="bar"><span class="bar-fill" data-r="vramBar"></span></div><span class="num" data-r="vramVal"></span></div>
+      <div class="foot"><span data-r="name"></span><span>fan <b data-r="fan"></b></span></div>`;
+    gpuRefs = {
+      available: true,
+      temp: gpuCard.querySelector('[data-r="temp"]'),
+      val: gpuCard.querySelector('[data-r="val"]'),
+      pwr: gpuCard.querySelector('[data-r="pwr"]'),
+      poly: gpuCard.querySelector('polyline'),
+      area: gpuCard.querySelector('polygon'),
+      vramBar: gpuCard.querySelector('[data-r="vramBar"]'),
+      vramVal: gpuCard.querySelector('[data-r="vramVal"]'),
+      name: gpuCard.querySelector('[data-r="name"]'),
+      fan: gpuCard.querySelector('[data-r="fan"]'),
+    };
+  } else {
+    gpuCard.innerHTML = `<div class="label"><span>GPU</span></div><div class="value">N/A</div><div class="foot">No NVIDIA GPU detected</div>`;
+  }
+
+  const diskCard = $('m-disk');
+  diskCard.innerHTML = `
+    <div class="label"><span>Disk · SSD /</span><span class="temp" data-r="procs"></span></div>
+    <div class="value num"><span data-r="val">–</span><small data-r="sub"></small></div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 auto">
+      <div class="barrow"><span>SSD /</span><div class="bar"><span class="bar-fill" data-r="rootBar"></span></div><span class="num" data-r="rootFree"></span></div>
+      ${hasNvme ? `<div class="barrow"><span>NVMe</span><div class="bar"><span class="bar-fill" data-r="nvmeBar"></span></div><span class="num" data-r="nvmeFree"></span></div>` : ''}
+    </div>
+    <div class="foot"><span>Net ↓ <b data-r="rx"></b> ↑ <b data-r="tx"></b></span></div>
+    <div class="foot"><span>Disk R <b data-r="dr"></b> W <b data-r="dw"></b></span></div>`;
+
+  heroMounted = {
+    coreCount,
+    gpuAvailable,
+    hasNvme,
+    cpu: {
+      temp: cpuCard.querySelector('[data-r="temp"]'),
+      val: cpuCard.querySelector('[data-r="val"]'),
+      poly: cpuCard.querySelector('polyline'),
+      area: cpuCard.querySelector('polygon'),
+      cores: coreSpans,
+      info: cpuCard.querySelector('[data-r="info"]'),
+      load: cpuCard.querySelector('[data-r="load"]'),
+    },
+    mem: {
+      free: memCard.querySelector('[data-r="free"]'),
+      val: memCard.querySelector('[data-r="val"]'),
+      sub: memCard.querySelector('[data-r="sub"]'),
+      poly: memCard.querySelector('polyline'),
+      area: memCard.querySelector('polygon'),
+      swapBar: memCard.querySelector('[data-r="swapBar"]'),
+      swapVal: memCard.querySelector('[data-r="swapVal"]'),
+      cache: memCard.querySelector('[data-r="cache"]'),
+      tmpfs: memCard.querySelector('[data-r="tmpfs"]'),
+    },
+    gpu: gpuRefs,
+    disk: {
+      procs: diskCard.querySelector('[data-r="procs"]'),
+      val: diskCard.querySelector('[data-r="val"]'),
+      sub: diskCard.querySelector('[data-r="sub"]'),
+      rootBar: diskCard.querySelector('[data-r="rootBar"]'),
+      rootFree: diskCard.querySelector('[data-r="rootFree"]'),
+      nvmeBar: diskCard.querySelector('[data-r="nvmeBar"]'),
+      nvmeFree: diskCard.querySelector('[data-r="nvmeFree"]'),
+      rx: diskCard.querySelector('[data-r="rx"]'),
+      tx: diskCard.querySelector('[data-r="tx"]'),
+      dr: diskCard.querySelector('[data-r="dr"]'),
+      dw: diskCard.querySelector('[data-r="dw"]'),
+    },
+  };
+}
 
 function renderHero(s) {
   const { system, hardware, storage, processes } = s;
   const cpu = system.cpu, mem = system.memory, gpu = hardware.gpu;
-  const temp = (hardware.sensors.find((x) => x.chip === 'CPU' && x.label === 'Tctl') || hardware.sensors.find((x) => x.chip === 'CPU'))?.tempC;
-
-  $('m-cpu').innerHTML = `
-    <div class="label"><span>CPU</span><span class="temp">${temp != null ? `${temp}°C` : ''}</span></div>
-    <div class="value num">${cpu.usagePct.toFixed(0)}<small>%</small></div>
-    ${spark(history.map((p) => p.cpuPct), C.cpu)}
-    <div class="cores">${cpu.perCorePct.map((p) => `<span title="Thread ${p}%" style="height:${Math.max(8, Math.min(100, p))}%;background:${level(p) || C.cpu}"></span>`).join('')}</div>
-    <div class="foot"><span>${cpu.cores} threads · ${(cpu.avgMhz / 1000).toFixed(1)} GHz</span><span>load <b class="num">${cpu.loadAvg[0]}</b></span></div>`;
-
-  $('m-mem').innerHTML = `
-    <div class="label"><span>Memory</span><span class="temp">${fmtBytes(mem.available)} free</span></div>
-    <div class="value num">${mem.usedPct.toFixed(0)}<small>% · ${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}</small></div>
-    ${spark(history.map((p) => p.memPct), C.mem)}
-    <div class="barrow"><span>Swap</span>${bar(mem.swapPct, level(mem.swapPct) || C.warn)}<span class="num">${fmtBytes(mem.swapUsed)}</span></div>
-    <div class="foot"><span>cache <b>${fmtBytes(mem.cached + mem.buffers)}</b></span><span>tmpfs <b>${fmtBytes(mem.shared)}</b></span></div>`;
-
-  if (gpu?.available) {
-    const vram = gpu.memTotalMB ? (gpu.memUsedMB / gpu.memTotalMB) * 100 : 0;
-    $('m-gpu').innerHTML = `
-      <div class="label"><span>GPU</span><span class="temp">${gpu.tempC != null ? `${gpu.tempC}°C` : ''}</span></div>
-      <div class="value num">${gpu.utilPct ?? 0}<small>% · ${Math.round(gpu.powerDrawW || 0)} W</small></div>
-      ${spark(history.map((p) => p.gpuPct), C.gpu)}
-      <div class="barrow"><span>VRAM</span>${bar(vram, C.gpu)}<span class="num">${(gpu.memUsedMB / 1024).toFixed(1)} / ${(gpu.memTotalMB / 1024).toFixed(0)} GB</span></div>
-      <div class="foot"><span>${esc(gpu.name.replace('NVIDIA GeForce ', ''))}</span><span>fan <b>${gpu.fanPct ?? 0}%</b></span></div>`;
-  } else {
-    $('m-gpu').innerHTML = `<div class="label"><span>GPU</span></div><div class="value">N/A</div><div class="foot">No NVIDIA GPU detected</div>`;
-  }
-
   const root = storage.filesystems.find((f) => f.mount === '/');
   const nvme = storage.filesystems.find((f) => f.mount === '/mnt/ubuntu-dev') || storage.filesystems.find((f) => f.mount !== '/' && f.filesystem.startsWith('/dev/nvme'));
-  const fsRow = (name, f) => f ? `<div class="barrow"><span>${name}</span>${bar(f.usedPct, level(f.usedPct) || C.disk)}<span class="num">${fmtBytes(f.availBytes)} free</span></div>` : '';
-  $('m-disk').innerHTML = `
-    <div class="label"><span>Disk · SSD /</span><span class="temp">${processes.totalCount} procs</span></div>
-    <div class="value num">${root ? root.usedPct.toFixed(0) : '–'}<small>% · ${root ? `${fmtBytes(root.usedBytes)} of ${fmtBytes(root.totalBytes)}` : ''}</small></div>
-    <div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 auto">
-      ${fsRow('SSD /', root)}
-      ${fsRow('NVMe', nvme)}
-    </div>
-    <div class="foot"><span>Net ↓ <b>${fmtRate(system.network.rxBytesPerSec)}</b> ↑ <b>${fmtRate(system.network.txBytesPerSec)}</b></span></div>
-    <div class="foot"><span>Disk R <b>${fmtRate(system.diskIo.readBytesPerSec)}</b> W <b>${fmtRate(system.diskIo.writeBytesPerSec)}</b></span></div>`;
+  const gpuAvail = Boolean(gpu?.available);
+  const coreCount = cpu.perCorePct.length;
+  const hasNvme = Boolean(nvme);
+
+  if (
+    !heroMounted ||
+    heroMounted.coreCount !== coreCount ||
+    heroMounted.gpuAvailable !== gpuAvail ||
+    heroMounted.hasNvme !== hasNvme
+  ) {
+    mountHero(coreCount, gpuAvail, hasNvme);
+  }
+
+  const h = heroMounted;
+  const temp = (hardware.sensors.find((x) => x.chip === 'CPU' && x.label === 'Tctl') || hardware.sensors.find((x) => x.chip === 'CPU'))?.tempC;
+
+  // CPU in-place update
+  setText(h.cpu.temp, temp != null ? `${temp}°C` : '');
+  setText(h.cpu.val, cpu.usagePct.toFixed(0));
+  updateSpark(h.cpu.poly, h.cpu.area, 'cpuPct');
+  for (let i = 0; i < coreCount; i++) {
+    const p = cpu.perCorePct[i] || 0;
+    const sp = h.cpu.cores[i];
+    const scale = (Math.max(8, Math.min(100, p)) / 100).toFixed(3);
+    if (sp.dataset.s !== scale) {
+      sp.dataset.s = scale;
+      sp.style.transform = `scaleY(${scale})`;
+      sp.title = `Thread ${p}%`;
+    }
+    const col = level(p) || C.cpu;
+    if (sp.dataset.c !== col) {
+      sp.dataset.c = col;
+      sp.style.background = col;
+    }
+  }
+  setText(h.cpu.info, `${cpu.cores} threads · ${(cpu.avgMhz / 1000).toFixed(1)} GHz`);
+  setText(h.cpu.load, String(cpu.loadAvg[0]));
+
+  // Memory in-place update
+  setText(h.mem.free, `${fmtBytes(mem.available)} free`);
+  setText(h.mem.val, mem.usedPct.toFixed(0));
+  setText(h.mem.sub, `% · ${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}`);
+  updateSpark(h.mem.poly, h.mem.area, 'memPct');
+  updateBarSpan(h.mem.swapBar, mem.swapPct, level(mem.swapPct) || C.warn);
+  setText(h.mem.swapVal, fmtBytes(mem.swapUsed));
+  setText(h.mem.cache, fmtBytes(mem.cached + mem.buffers));
+  setText(h.mem.tmpfs, fmtBytes(mem.shared));
+
+  // GPU in-place update
+  if (gpuAvail) {
+    const vram = gpu.memTotalMB ? (gpu.memUsedMB / gpu.memTotalMB) * 100 : 0;
+    setText(h.gpu.temp, gpu.tempC != null ? `${gpu.tempC}°C` : '');
+    setText(h.gpu.val, String(gpu.utilPct ?? 0));
+    setText(h.gpu.pwr, `% · ${Math.round(gpu.powerDrawW || 0)} W`);
+    updateSpark(h.gpu.poly, h.gpu.area, 'gpuPct');
+    updateBarSpan(h.gpu.vramBar, vram, C.gpu);
+    setText(h.gpu.vramVal, `${(gpu.memUsedMB / 1024).toFixed(1)} / ${(gpu.memTotalMB / 1024).toFixed(0)} GB`);
+    setText(h.gpu.name, gpu.name.replace('NVIDIA GeForce ', ''));
+    setText(h.gpu.fan, `${gpu.fanPct ?? 0}%`);
+  }
+
+  // Disk & I/O in-place update
+  setText(h.disk.procs, `${processes.totalCount} procs`);
+  setText(h.disk.val, root ? root.usedPct.toFixed(0) : '–');
+  setText(h.disk.sub, root ? `% · ${fmtBytes(root.usedBytes)} of ${fmtBytes(root.totalBytes)}` : '');
+  if (root) {
+    updateBarSpan(h.disk.rootBar, root.usedPct, level(root.usedPct) || C.disk);
+    setText(h.disk.rootFree, `${fmtBytes(root.availBytes)} free`);
+  }
+  if (nvme && h.disk.nvmeBar) {
+    updateBarSpan(h.disk.nvmeBar, nvme.usedPct, level(nvme.usedPct) || C.disk);
+    setText(h.disk.nvmeFree, `${fmtBytes(nvme.availBytes)} free`);
+  }
+  setText(h.disk.rx, fmtRate(system.network.rxBytesPerSec));
+  setText(h.disk.tx, fmtRate(system.network.txBytesPerSec));
+  setText(h.disk.dr, fmtRate(system.diskIo.readBytesPerSec));
+  setText(h.disk.dw, fmtRate(system.diskIo.writeBytesPerSec));
 }
+
+/* ---------- Revision-gated sections (skipped completely when unchanged) ---------- */
 
 // Provider dot, using the instance's T3 accent colour when it has one.
 function pdot(a) {
@@ -121,9 +304,12 @@ function pdot(a) {
   return `<span class="pdot p-${esc(a.provider)}"${c}></span>`;
 }
 
-function renderLimits(l) {
+function renderLimits(l, force = false) {
   if (!l?.accounts) return;
-  $('limits-meta').textContent = l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${new Date(l.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'waiting…';
+  if (!force && renderedRevs.limits === revs.limits) return;
+  renderedRevs.limits = revs.limits;
+
+  setText($('limits-meta'), l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${new Date(l.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'waiting…');
   $('limits-grid').innerHTML = l.accounts.map((a) => {
     let tag = '<span class="tag">checking</span>';
     if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
@@ -146,10 +332,13 @@ function renderLimits(l) {
   }).join('');
 }
 
-function renderRunners(rd) {
+function renderRunners(rd, force = false) {
   if (!rd?.runners) return;
+  if (!force && renderedRevs.runners === revs.runners) return;
+  renderedRevs.runners = revs.runners;
+
   const { runners, summary, alerts } = rd;
-  $('runners-meta').textContent = `${summary.busy} busy · ${summary.total - summary.busy} idle · _work ${fmtBytes(summary.totalWorkBytes)}`;
+  setText($('runners-meta'), `${summary.busy} busy · ${summary.total - summary.busy} idle · _work ${fmtBytes(summary.totalWorkBytes)}`);
   $('runners-alerts').innerHTML = alerts.map((a) => `<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`).join('');
   if (!runners.length) { $('runners-grid').innerHTML = '<div class="empty">No runners found</div>'; return; }
   $('runners-grid').innerHTML = runners.map((r) => {
@@ -168,8 +357,11 @@ function renderRunners(rd) {
   }).join('');
 }
 
-function renderT3(t3) {
-  $('t3-meta').textContent = `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`;
+function renderT3(t3, force = false) {
+  if (!force && renderedRevs.t3 === revs.t3) return;
+  renderedRevs.t3 = revs.t3;
+
+  setText($('t3-meta'), `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
   const agents = t3.agents.length
     ? t3.agents.map((a) => `<div class="agent">
         <span class="who">${pdot(a)}${esc(a.account || a.provider)}</span>
@@ -182,8 +374,11 @@ function renderT3(t3) {
   $('agents').innerHTML = agents + (wts ? `<div class="worktrees"><span class="wt">Worktrees<b>${t3.worktrees.total}</b></span>${wts}</div>` : '');
 }
 
-function renderProcs() {
+function renderProcs(force = false) {
   if (!snap) return;
+  if (!force && renderedRevs.processes === revs.processes) return;
+  renderedRevs.processes = revs.processes;
+
   const list = (procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem).slice(0, 6);
   $('procs').innerHTML = list.map((p) => `<div class="proc">
       <span class="pn" title="${esc(p.cmd)}">${esc(p.comm)}<span>${p.pid}</span></span>
@@ -192,46 +387,116 @@ function renderProcs() {
     </div>`).join('') || '<div class="empty">No data</div>';
 }
 
-function renderStorage(storage, docker) {
-  $('storage-meta').textContent = storage.scanning ? 'scanning…' : '';
-  const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 8);
-  const max = Math.max(1, ...dirs.map((d) => d.bytes));
-  $('dirs').innerHTML = dirs.length
-    ? dirs.map((d) => `<div class="dir"><div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num">${fmtBytes(d.bytes)}</span></div>${bar((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}</div>`).join('')
-    : '<div class="empty">Calculating directory sizes…</div>';
+function renderStorage(storage, docker, force = false) {
+  const storageChanged = force || renderedRevs.storage !== revs.storage;
+  const dockerChanged = force || renderedRevs.docker !== revs.docker;
 
-  if (!docker?.available) { $('docker').innerHTML = '<div class="docker-title">Docker unavailable</div>'; return; }
-  const names = { Images: 'Images', Containers: 'Containers', 'Local Volumes': 'Volumes', 'Build Cache': 'Build cache' };
-  $('docker').innerHTML = `<div class="docker-title">Docker · ${docker.running} running</div>` +
-    (docker.df || []).map((r) => `<div class="dk"><div class="k">${esc(names[r.type] || r.type)}</div><div class="v">${esc(r.size)}</div><div class="s">${r.totalCount} · ${esc(String(r.reclaimable).replace(/\s*\(.*\)/, ''))} reclaimable</div></div>`).join('');
+  if (storageChanged) {
+    renderedRevs.storage = revs.storage;
+    setText($('storage-meta'), storage.scanning ? 'scanning…' : '');
+    const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 8);
+    const max = Math.max(1, ...dirs.map((d) => d.bytes));
+    $('dirs').innerHTML = dirs.length
+      ? dirs.map((d) => `<div class="dir"><div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num">${fmtBytes(d.bytes)}</span></div>${bar((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}</div>`).join('')
+      : '<div class="empty">Calculating directory sizes…</div>';
+  }
+
+  if (dockerChanged) {
+    renderedRevs.docker = revs.docker;
+    if (!docker?.available) { $('docker').innerHTML = '<div class="docker-title">Docker unavailable</div>'; return; }
+    const names = { Images: 'Images', Containers: 'Containers', 'Local Volumes': 'Volumes', 'Build Cache': 'Build cache' };
+    $('docker').innerHTML = `<div class="docker-title">Docker · ${docker.running} running</div>` +
+      (docker.df || []).map((r) => `<div class="dk"><div class="k">${esc(names[r.type] || r.type)}</div><div class="v">${esc(r.size)}</div><div class="s">${r.totalCount} · ${esc(String(r.reclaimable).replace(/\s*\(.*\)/, ''))} reclaimable</div></div>`).join('');
+  }
 }
 
 function renderChips(s) {
+  const l = s.limits;
+  const r = s.runners;
+  const badRunner = Boolean(r?.alerts?.some((a) => a.severity === 'error'));
+  const key = `${l?.limitedCount ?? 'x'}|${r?.summary?.busy ?? 'x'}/${r?.summary?.total ?? 'x'}:${badRunner}:${r?.alerts?.length ?? 0}|${s.t3.service.active}:${s.t3.agents.length}|${s.docker?.available}:${s.docker?.running}`;
+  if (key === lastChipsKey) return;
+  lastChipsKey = key;
+
   const chip = (cls, label, val) => `<span class="chip ${cls}"><i></i>${label} <b>${val}</b></span>`;
   const out = [];
-  const l = s.limits;
   if (l?.accounts) out.push(chip(l.limitedCount ? 'warn' : 'ok', 'AI', l.limitedCount ? `${l.limitedCount} capped` : 'ok'));
-  const r = s.runners;
   if (r?.summary?.total) {
-    const bad = r.alerts.some((a) => a.severity === 'error');
-    out.push(chip(bad ? 'bad' : r.alerts.length ? 'warn' : 'ok', 'Runners', `${r.summary.busy}/${r.summary.total} busy`));
+    out.push(chip(badRunner ? 'bad' : r.alerts.length ? 'warn' : 'ok', 'Runners', `${r.summary.busy}/${r.summary.total} busy`));
   }
   out.push(chip(s.t3.service.active ? 'ok' : 'bad', 'T3 Code', `${s.t3.agents.length} agents`));
   if (s.docker?.available) out.push(chip(s.docker.running ? 'ok' : '', 'Docker', `${s.docker.running} up`));
   $('status-chips').innerHTML = out.join('');
 }
 
-function render(s) {
-  snap = s;
+function renderNow() {
+  rafPending = false;
+  if (!snap) return;
+  const s = snap;
   const h = s.system.host;
-  $('host-sub').textContent = `${h.hostname} · ${h.ips.map((i) => i.address).join(', ') || 'localhost'} · up ${fmtUptime(h.uptimeSec)}`;
+  const hostSub = `${h.hostname} · ${h.ips.map((i) => i.address).join(', ') || 'localhost'} · up ${fmtUptime(h.uptimeSec)}`;
+  if (hostSub !== lastHostSub) {
+    lastHostSub = hostSub;
+    $('host-sub').textContent = hostSub;
+  }
+
+  // Refresh relative timestamps ("resets in 2h", "4m ago") once every 30s without rebuilding every 2s
+  const timeBucket = Math.floor(Date.now() / 30_000);
+  const timeTick = timeBucket !== lastTimeBucket;
+  lastTimeBucket = timeBucket;
+
   renderChips(s);
   renderHero(s);
-  renderLimits(s.limits);
-  renderRunners(s.runners);
+  renderLimits(s.limits, timeTick);
+  renderRunners(s.runners, timeTick);
   renderT3(s.t3);
   renderProcs();
   renderStorage(s.storage, s.docker);
+}
+
+function scheduleRender() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(renderNow);
+}
+
+function applyFullState(snapshot, hist, nextRevs) {
+  snap = snapshot;
+  if (hist) history = hist;
+  if (nextRevs) {
+    revs = { ...revs, ...nextRevs };
+  } else {
+    for (const k of Object.keys(revs)) revs[k] += 1;
+  }
+  for (const k of Object.keys(renderedRevs)) renderedRevs[k] = -2;
+  scheduleRender();
+}
+
+function applyDeltaTick(d) {
+  if (d.point) {
+    history.push(d.point);
+    if (history.length > 90) history.shift();
+  }
+  if (d.snapshot) {
+    // Backwards-compatible full tick fallback
+    applyFullState(d.snapshot, null, d.revs);
+    return;
+  }
+  if (!snap) return;
+  snap = {
+    ...snap,
+    ts: d.ts,
+    system: d.system || snap.system,
+    hardware: d.hardware || snap.hardware,
+    limits: d.limits ?? snap.limits,
+    runners: d.runners ?? snap.runners,
+    t3: d.t3 ?? snap.t3,
+    processes: d.processes ?? snap.processes,
+    storage: d.storage ?? snap.storage,
+    docker: d.docker ?? snap.docker,
+  };
+  if (d.revs) revs = { ...revs, ...d.revs };
+  scheduleRender();
 }
 
 /* ---------- actions ---------- */
@@ -241,7 +506,7 @@ for (const [id, mode] of [['tab-cpu', 'cpu'], ['tab-mem', 'mem']]) {
     procMode = mode;
     $('tab-cpu').classList.toggle('active', mode === 'cpu');
     $('tab-mem').classList.toggle('active', mode === 'mem');
-    renderProcs();
+    renderProcs(true);
   });
 }
 
@@ -275,7 +540,11 @@ $('btn-refresh-limits').addEventListener('click', async (e) => {
   b.disabled = true;
   try {
     const data = await (await fetch('/api/limits/refresh', { method: 'POST' })).json();
-    if (data.ok && data.limits) renderLimits(data.limits);
+    if (data.ok && data.limits) {
+      if (snap) snap.limits = data.limits;
+      revs.limits += 1;
+      renderLimits(data.limits, true);
+    }
   } finally { b.disabled = false; }
 });
 
@@ -285,13 +554,13 @@ async function fetchOnce() {
   try {
     const res = await fetch('/api/stats', { cache: 'no-store' });
     if (!res.ok) return;
-    const { snapshot, history: hist } = await res.json();
-    if (hist && !history.length) history = hist;
-    if (snapshot) render(snapshot);
+    const { snapshot, history: hist, revs: nextRevs } = await res.json();
+    if (snapshot) applyFullState(snapshot, hist, nextRevs);
   } catch {}
 }
 
 let stream = null;
+let initFallbackTimer = null;
 
 // An expired Cloudflare Access session answers with a redirect to its login.
 async function checkSignIn() {
@@ -303,24 +572,52 @@ async function checkSignIn() {
 $('btn-reauth').addEventListener('click', () => location.reload());
 
 function connect() {
-  fetchOnce();
   stream?.close();
+  if (initFallbackTimer) clearTimeout(initFallbackTimer);
+
+  // SSE delivers `init` immediately — only fall back to /api/stats if init is delayed
+  let gotInit = false;
+  initFallbackTimer = setTimeout(() => {
+    if (!gotInit && !snap) fetchOnce();
+  }, 1500);
+
   const es = (stream = new EventSource('/api/stream'));
-  es.addEventListener('open', () => { $('live').classList.remove('off'); $('live-text').textContent = 'Live'; $('btn-reauth').classList.add('hidden'); });
-  es.addEventListener('init', (ev) => { const d = JSON.parse(ev.data); history = d.history || []; render(d.snapshot); });
-  es.addEventListener('tick', (ev) => {
-    const d = JSON.parse(ev.data);
-    history.push(d.point);
-    if (history.length > 90) history.shift();
-    render(d.snapshot);
+  es.addEventListener('open', () => {
+    $('live').classList.remove('off');
+    setText($('live-text'), 'Live');
+    $('btn-reauth').classList.add('hidden');
   });
-  es.addEventListener('error', () => { $('live').classList.add('off'); $('live-text').textContent = 'Reconnecting'; checkSignIn(); });
+  es.addEventListener('init', (ev) => {
+    gotInit = true;
+    clearTimeout(initFallbackTimer);
+    const d = JSON.parse(ev.data);
+    applyFullState(d.snapshot, d.history || [], d.revs);
+  });
+  es.addEventListener('tick', (ev) => {
+    applyDeltaTick(JSON.parse(ev.data));
+  });
+  es.addEventListener('alerts', (ev) => {
+    try {
+      window.dispatchEvent(new CustomEvent('apm:alerts', { detail: JSON.parse(ev.data) }));
+    } catch {}
+  });
+  es.addEventListener('error', () => {
+    $('live').classList.add('off');
+    setText($('live-text'), 'Reconnecting');
+    checkSignIn();
+  });
 }
 
 connect();
 
 // iOS suspends background apps and their streams; start again on return.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { stream?.close(); stream = null; }
-  else if (!stream) { history = []; connect(); }
+  if (document.hidden) {
+    clearTimeout(initFallbackTimer);
+    stream?.close();
+    stream = null;
+  } else if (!stream) {
+    history = [];
+    connect();
+  }
 });
