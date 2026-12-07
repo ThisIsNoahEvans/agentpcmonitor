@@ -113,7 +113,7 @@ function mountHero(coreCount, gpuAvailable, hasNvme) {
   const cpuCard = $('m-cpu');
   cpuCard.innerHTML = `
     <div class="label"><span>CPU</span><span class="temp" data-r="temp"></span></div>
-    <div class="value num"><span data-r="val">0</span><small>%</small></div>
+    <div class="value num"><span data-r="val">0</span><small>%</small><small class="num" data-r="watts"></small></div>
     ${sparkShell(C.cpu)}
     <div class="cores" data-r="cores"></div>
     <div class="foot"><span data-r="info"></span><span>load <b class="num" data-r="load"></b></span></div>`;
@@ -176,6 +176,7 @@ function mountHero(coreCount, gpuAvailable, hasNvme) {
     gpuAvailable,
     hasNvme,
     cpu: {
+      watts: cpuCard.querySelector('[data-r="watts"]'),
       temp: cpuCard.querySelector('[data-r="temp"]'),
       val: cpuCard.querySelector('[data-r="val"]'),
       poly: cpuCard.querySelector('polyline'),
@@ -236,6 +237,7 @@ function renderHero(s) {
   // CPU in-place update
   setText(h.cpu.temp, temp != null ? `${temp}°C` : '');
   setText(h.cpu.val, cpu.usagePct.toFixed(0));
+  setText(h.cpu.watts, hardware.power?.watts != null ? ` · ${Math.round(hardware.power.watts)} W` : '');
   updateSpark(h.cpu.poly, h.cpu.area, 'cpuPct');
   for (let i = 0; i < coreCount; i++) {
     const p = cpu.perCorePct[i] || 0;

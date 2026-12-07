@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import { collectDocker, refreshDockerDf } from './collectors/docker.js';
 import { collectHardware, setHardwareMode, stopHardware } from './collectors/hardware.js';
 import { collectProviderLimits, refreshProviderLimits } from './collectors/limits.js';
+import { collectCpuPower } from './collectors/power.js';
 import { collectProcesses } from './collectors/processes.js';
 import { scanProcesses } from './collectors/procScan.js';
 import { getProviderAccounts } from './collectors/providers.js';
@@ -138,6 +139,7 @@ async function sampleOnce({ forceActive = false } = {}) {
       collectStorage({ active }),
     ]);
     await annotateAgentHealth(t3, { active });
+    hardware.power = collectCpuPower();
     const limits = collectProviderLimits();
 
     const ts = Date.now();
@@ -169,6 +171,8 @@ async function sampleOnce({ forceActive = false } = {}) {
       swapPct: Number(system.memory.swapPct.toFixed(1)),
       gpuPct: hardware.gpu?.available ? (hardware.gpu.utilPct ?? 0) : 0,
       gpuTempC: hardware.gpu?.available ? hardware.gpu.tempC : null,
+      gpuW: hardware.gpu?.available ? hardware.gpu.powerDrawW : null,
+      cpuW: hardware.power?.watts ?? null,
       cpuTempC,
       rxBps: system.network.rxBytesPerSec,
       txBps: system.network.txBytesPerSec,
