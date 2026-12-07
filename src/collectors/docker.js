@@ -40,6 +40,7 @@ function refreshDockerPs() {
         running,
         total: containers.length,
         containers: containers.slice(0, 12),
+        problems: containers.filter((c) => c.state === 'restarting' || c.status.includes('(unhealthy)')),
         updatedAt: Date.now(),
         inFlight: false,
         error: null,
@@ -84,6 +85,7 @@ export async function collectDocker() {
     running: psCache.running,
     total: psCache.total,
     containers: psCache.containers,
+    problems: psCache.problems || [],
     df: dfCache.rows,
     dfUpdatedAt: dfCache.updatedAt,
   };
