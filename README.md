@@ -6,6 +6,10 @@ A zero-dependency, self-hosted dashboard for a Linux machine that runs AI coding
 
 It is built around [T3 Code](https://t3.codes): it reads T3's state to show active agents, threads and worktrees. The system metrics work without it.
 
+![Agent PC Monitor dashboard](assets/screenshot.png)
+
+*Screenshot of a live system with names, paths and addresses replaced.*
+
 ## Features
 
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
