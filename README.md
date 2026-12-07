@@ -58,6 +58,7 @@ Each device picks its own categories:
 | Category | Notifies when |
 | --- | --- |
 | Agent needs you | A T3 Code thread is waiting for an approval or an answer |
+| Agent health | A running thread has no activity for 15 min, or an agent's process tree sustains 400% CPU (5 min) or 8 GB (1 min), or has 200+ processes or 100+ new ones in a minute |
 | Agent finished or failed | A run of 2+ minutes completes, any run fails, or a scheduled task fails (subagents excluded) |
 | AI limits | An account passes 90%, hits its limit, becomes available again, or needs signing in |
 | GitHub runners | A job fails, or a runner is down, offline on GitHub, or restarts |
@@ -66,7 +67,7 @@ Each device picks its own categories:
 | Docker | A container is unhealthy or crash-looping, or the daemon stops responding |
 | Daily digest (off by default) | Once a day: runs finished/failed, agent questions, limit, runner and other alerts from the last 24h, and root disk change. Skipped when nothing happened; a missed run is sent once on next start |
 
-Most readings must persist before they fire, and each fires once until it recovers. More than four at once arrive as one summary. Thresholds are in `src/notify/rules.js`. `APM_MIN_RUN_SEC` changes the 2-minute run threshold.
+Most readings must persist before they fire, and each fires once until it recovers. More than four at once arrive as one summary. Thresholds are in `src/notify/rules.js`. `APM_MIN_RUN_SEC` changes the 2-minute run threshold; the agent health thresholds are the `APM_STUCK_MIN` and `APM_RUNAWAY_*` variables in `.env.example`. Devices subscribed before this category existed must tick it in their settings.
 
 The digest time is `APM_DIGEST_TIME` (`HH:MM`, default `08:00`, `off` disables) in `APM_DIGEST_TZ` (default: this PC's zone). **Send test digest** in the Alerts sheet previews it.
 

@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 
+import { treeStats } from './agentHealth.js';
+
 const PAGE_SIZE = 4096;
 const CLK_TCK = 100;
 const HOME_DIR = process.env.HOME || os.homedir();
@@ -284,6 +286,7 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem(), accou
     if (!isSelfOrChild) {
       rows.push({
         pid: p.pid,
+        ppid: p.ppid,
         comm: p.comm,
         cpuPct,
         rssBytes: p.rssBytes,
@@ -318,6 +321,7 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem(), accou
     };
   };
 
+  for (const a of agents) a.tree = treeStats(a.pid, rows);
   agents.sort((a, b) => b.rssBytes - a.rssBytes);
 
   lastScan = {

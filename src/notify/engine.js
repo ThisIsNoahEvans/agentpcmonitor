@@ -48,7 +48,7 @@ export function createEngine(saved, { now = Date.now() } = {}) {
         if (!pending.has(c.key)) pending.set(c.key, now);
         if (now - pending.get(c.key) >= c.holdSec * 1000) {
           pending.delete(c.key);
-          state.active[c.key] = { seenAt: now };
+          state.active[c.key] = c.absentClears ? { seenAt: now, absentClears: true } : { seenAt: now };
           dirty = true;
           emit(c);
         }
@@ -56,9 +56,10 @@ export function createEngine(saved, { now = Date.now() } = {}) {
         pending.delete(c.key);
       }
     }
-    // Things that vanished, such as a removed container.
+    // Things that vanished, such as a removed container. Some conditions are only
+    // reported while true, so their absence is the recovery.
     for (const [key, active] of Object.entries(state.active)) {
-      if (now - active.seenAt > FORGET_UNSEEN_MS) {
+      if (active.absentClears ? active.seenAt !== now : now - active.seenAt > FORGET_UNSEEN_MS) {
         delete state.active[key];
         dirty = true;
       }
