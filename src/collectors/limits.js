@@ -275,9 +275,11 @@ export async function refreshProviderLimits(force = false) {
   refreshInFlight = (async () => {
     try {
       await loadAccounts();
-      // Run other providers in parallel; stagger Claude accounts to avoid burst 429s
+      // Run lightweight HTTP providers concurrently; stagger Claude accounts to avoid 429s
+      // and serialize `agy usage` subprocesses so 5+ Antigravity accounts don't spike RAM (~180MB each).
       const claudeAccs = ACCOUNTS.filter((a) => a.kind === 'claude');
-      const otherAccs = ACCOUNTS.filter((a) => a.kind !== 'claude');
+      const agAccs = ACCOUNTS.filter((a) => a.kind === 'antigravity');
+      const otherAccs = ACCOUNTS.filter((a) => a.kind !== 'claude' && a.kind !== 'antigravity');
 
       const claudeTask = (async () => {
         for (let i = 0; i < claudeAccs.length; i++) {
@@ -286,7 +288,13 @@ export async function refreshProviderLimits(force = false) {
         }
       })();
 
-      await Promise.all([claudeTask, ...otherAccs.map((a) => pollAccount(a))]);
+      const agTask = (async () => {
+        for (let i = 0; i < agAccs.length; i++) {
+          await pollAccount(agAccs[i]);
+        }
+      })();
+
+      await Promise.all([claudeTask, agTask, ...otherAccs.map((a) => pollAccount(a))]);
       await saveState();
       lastRefreshAt = Date.now();
     } finally {
