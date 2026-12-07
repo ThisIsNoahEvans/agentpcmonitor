@@ -41,7 +41,7 @@ async function run(label, fn) {
 async function runnerOptions() {
   try {
     const r = await (await fetch('/api/runners')).json();
-    $('actions-runner').innerHTML = (r.runners || []).map((x) => `<option>${x.unit}</option>`).join('');
+    $('actions-runner').innerHTML = (r.runners || []).map((x) => x.service?.unit).filter(Boolean).map((u) => `<option>${u.replace(/[<>&"]/g, '')}</option>`).join('');
   } catch {}
 }
 
@@ -50,14 +50,14 @@ function buildPanel() {
   card.className = 'card';
   card.innerHTML = `<div class="card-head"><h2>Actions</h2><span class="muted">enabled · audit logged</span></div>
     <div id="actions-status" class="banner hidden"></div>
-    <div class="btns">
+    <div class="btns wrap">
       <select id="actions-runner"></select>
       <button class="btn ghost" id="act-runner">Restart runner</button>
       <button class="btn ghost" id="act-cleanup-dry">Cleanup preview</button>
       <button class="btn ghost" id="act-cleanup">Run cleanup</button>
       <button class="btn ghost" id="act-prune">Prune Docker build cache</button>
     </div>`;
-  document.querySelector('main').appendChild(card);
+  (document.getElementById('storage-side') || document.querySelector('main')).appendChild(card);
   $('act-cleanup-dry').onclick = () => run('Previewing', async () => {
     const d = await act('run-cleanup', { dry: true });
     return `Would free ${d.result.freedMB} MB from ${d.result.actionCount} items.`;
