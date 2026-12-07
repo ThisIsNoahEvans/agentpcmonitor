@@ -326,7 +326,7 @@ function renderLimits(l, force = false) {
     }
     return `<div class="limit ${a.limitReached ? 'capped' : ''}">
       <div class="limit-top">${pdot(a)}<span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>
-      <div class="rings">${ring(a.sessionUsedPct, '5-hour', a.sessionResetsAt)}${ring(a.weeklyUsedPct, 'Weekly', a.weeklyResetsAt)}</div>
+      <div class="rings">${ring(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt)}${ring(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt)}</div>
       ${a.note ? `<div class="note">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : ''}
     </div>`;
   }).join('');

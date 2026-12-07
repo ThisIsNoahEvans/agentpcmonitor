@@ -71,9 +71,11 @@ async function readT3UsageCache(acc) {
     const d = JSON.parse(await fs.readFile(path.join(T3_CACHE_DIR, `${acc.id}.json`), 'utf8'));
     const ul = d?.usageLimits;
     if (!ul?.checkedAt || Date.now() - Date.parse(ul.checkedAt) > T3_CACHE_MAX_AGE_MS) return null;
-    const win = (kind) => ul.windows?.find((w) => w.kind === kind) || {};
-    const s = win('session');
-    const w = win('weekly');
+    const wins = ul.windows || [];
+    const win = (kind) => wins.find((w) => w.kind === kind);
+    // Generic providers (Cursor etc.) may only expose monthly windows: use the first two.
+    const s = win('session') || (acc.kind === 't3' ? wins[0] : null) || {};
+    const w = win('weekly') || (acc.kind === 't3' ? wins.find((x) => x !== s) : null) || {};
     const sessionUsedPct = clampPct(s.usedPercent);
     const weeklyUsedPct = clampPct(w.usedPercent);
     if (sessionUsedPct == null && weeklyUsedPct == null) return null;
@@ -84,6 +86,7 @@ async function readT3UsageCache(acc) {
       sessionResetsAt: s.resetsAt || null,
       weeklyUsedPct,
       weeklyResetsAt: w.resetsAt || null,
+      ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
       ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
       ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null } : {}),
     };
@@ -251,11 +254,12 @@ async function pollAccount(acc) {
 
   const prev = accountState.get(acc.id);
   const bo = backoff.get(acc.id);
-  const cached = acc.kind === 'claude' || acc.kind === 'codex' ? await readT3UsageCache(acc) : null;
+  const cached = ['claude', 'codex', 't3'].includes(acc.kind) ? await readT3UsageCache(acc) : null;
   if (!cached && bo && Date.now() < bo.nextAt) return; // still backing off after a 429
   try {
     let metrics;
     if (cached) metrics = cached;
+    else if (acc.kind === 't3') throw new Error('No recent usage from T3 Code yet');
     else if (acc.kind === 'claude') metrics = await fetchClaude(acc);
     else if (acc.kind === 'codex') metrics = await fetchCodex(acc);
     else if (acc.kind === 'antigravity') metrics = await fetchAntigravity(acc);

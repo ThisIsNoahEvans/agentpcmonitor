@@ -23,9 +23,9 @@ test('maps Antigravity instances to sha256(instanceId) dirs', () => {
   assert.ok(a.usageHome.endsWith(path.join('providers', 'antigravity', hash, 'usage-home')));
 });
 
-test('unknown drivers are listed but not tracked', () => {
+test('unknown drivers read usage from the T3 cache', () => {
   const a = toAccount('cursor', { driver: 'cursor', displayName: 'Grok Build', accentColor: 'red;x' });
-  assert.equal(a.kind, null);
+  assert.equal(a.kind, 't3');
   assert.equal(a.provider, 'Cursor');
   assert.equal(a.color, null);
   assert.equal(toAccount('codex', { driver: 'codex' }).label, 'Codex');

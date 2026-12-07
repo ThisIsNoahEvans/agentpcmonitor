@@ -22,7 +22,7 @@ const DRIVER_PROVIDER = {
 };
 
 // Drivers whose usage limits this monitor knows how to read.
-export const TRACKED_KINDS = new Set(['claude', 'codex', 'antigravity']);
+export const TRACKED_KINDS = new Set(['claude', 'codex', 'antigravity', 't3']);
 
 // Uses shared expandHome from ../env.js
 
@@ -55,6 +55,8 @@ export function toAccount(id, inst) {
     acc.hash = createHash('sha256').update(id).digest('hex');
     acc.usageHome = path.join(AG_BASE, acc.hash, 'usage-home');
     acc.binaryPath = expandHome(inst.config?.binaryPath) || null;
+  } else {
+    acc.kind = 't3'; // usage only via T3 Code's own cache (e.g. Cursor/Grok)
   }
   return acc;
 }
