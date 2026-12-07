@@ -23,6 +23,8 @@ import { collectWorktrees } from './collectors/worktrees.js';
 import { getTimeline, recordLoad } from './collectors/timeline.js';
 import { createHistory, METRICS, RANGES } from './history/store.js';
 import { createTracker } from './forecast/tracker.js';
+import { createActions } from './actions/index.js';
+import { isAlive, procInfo, pruneDockerBuilderCache, restartUserUnit, signal, unitMainPid } from './actions/system.js';
 import { createNotifier } from './notify/index.js';
 import { DATA_DIR } from './notify/store.js';
 
@@ -77,6 +79,28 @@ function sectionPayloadForDiff(snapshot, key) {
 }
 
 setOnCleanupHook(invalidateRunnerWorkSizes);
+
+// Opt-in machine actions (APM_ENABLE_ACTIONS=1); every request is refused otherwise.
+const actions = createActions({
+  host: HOST,
+  dataDir: DATA_DIR,
+  uid: process.getuid?.(),
+  selfPid: process.pid,
+  parentPid: process.ppid,
+  listProcesses: () => [...(latestSnapshot?.processes.topCpu || []), ...(latestSnapshot?.processes.topMem || [])],
+  protectedPids: async () => [await unitMainPid(T3_SERVICE_NAME)].filter(Boolean),
+  procInfo,
+  signal,
+  isAlive,
+  listRunnerUnits: getDiscoveredRunnerUnits,
+  restartUnit: restartUserUnit,
+  runCleanup: runSafeCleanup,
+  pruneDocker: async () => {
+    const out = await pruneDockerBuilderCache();
+    refreshDockerDf(true);
+    return out;
+  },
+});
 
 function broadcastSse(eventName, dataObj) {
   if (!sseClients.size) return;
@@ -296,6 +320,7 @@ const STATIC_FILES = new Map([
   ['/timeline.js', path.join(PUBLIC_DIR, 'timeline.js')],
   ['/history.js', path.join(PUBLIC_DIR, 'history.js')],
   ['/forecast.js', path.join(PUBLIC_DIR, 'forecast.js')],
+  ['/actions.js', path.join(PUBLIC_DIR, 'actions.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -425,6 +450,24 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       return sendJson(req, res, 400, { ok: false, error: err.message });
     }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/actions') {
+    return sendJson(req, res, 200, actions.describe({ headers: req.headers }));
+  }
+
+  if (req.method === 'POST' && pathname.startsWith('/api/actions/')) {
+    let body = null;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      body = null;
+    }
+    const [status, payload] = await actions.handle(pathname.slice('/api/actions/'.length), body, {
+      headers: req.headers,
+      remoteAddress: req.socket?.remoteAddress,
+    });
+    return sendJson(req, res, status, payload);
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {

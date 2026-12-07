@@ -38,6 +38,10 @@ Every setting is documented in [`.env.example`](.env.example).
 
 > **Security:** the server has no authentication. It binds to `127.0.0.1` by default. If you set `HOST=0.0.0.0` or expose it through a tunnel, put it behind something that authenticates, such as Cloudflare Access, or keep it on a trusted LAN. The API exposes process names, paths and hardware details.
 
+### Optional actions (off by default)
+
+Set `APM_ENABLE_ACTIONS=1` to add an Actions card and per-process **Stop** buttons: stop a process (SIGTERM, then SIGKILL), restart a discovered GitHub runner, run storage cleanup (needs a dry-run preview within 10 minutes) and prune the Docker builder cache. **This is a destructive surface on an unauthenticated server.** Safeguards: loopback bind only (a non-loopback `HOST` also needs `APM_ACTIONS_ALLOW_REMOTE=1`), same-origin requests with a per-start token, a loopback `Host` header, a confirm dialog, and a server-side allowlist (only processes in the dashboard list, owned by your user; never PID 1, the monitor or the T3 service; only discovered runner units). Every attempt, including refusals, is appended to `actions-audit.log` in `APM_DATA_DIR` (time, action, PID/process name or unit, result; no command lines or tokens). Thread-level actions stay in T3 Code.
+
 ## Run as a service
 
 Copy the units from `systemd/` into `~/.config/systemd/user/`, edit the paths if you cloned elsewhere (they assume `~/.t3/projects/agentpcmonitor`), then:
