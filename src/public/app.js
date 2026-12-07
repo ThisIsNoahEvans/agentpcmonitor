@@ -483,6 +483,13 @@ function applyDeltaTick(d) {
     return;
   }
   if (!snap) return;
+  const nextStorage = d.storage || d.filesystems
+    ? {
+        ...snap.storage,
+        ...(d.storage || {}),
+        ...(d.filesystems ? { filesystems: d.filesystems } : {}),
+      }
+    : snap.storage;
   snap = {
     ...snap,
     ts: d.ts,
@@ -492,7 +499,7 @@ function applyDeltaTick(d) {
     runners: d.runners ?? snap.runners,
     t3: d.t3 ?? snap.t3,
     processes: d.processes ?? snap.processes,
-    storage: d.storage ?? snap.storage,
+    storage: nextStorage,
     docker: d.docker ?? snap.docker,
   };
   if (d.revs) revs = { ...revs, ...d.revs };

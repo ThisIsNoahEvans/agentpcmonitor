@@ -41,6 +41,28 @@ let lastActiveSampleAt = 0;
 const DELTA_SECTIONS = ['limits', 'runners', 't3', 'processes', 'storage', 'docker'];
 const sectionJson = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, '']));
 const sectionRevs = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, 0]));
+let lastFilesystemsJson = '';
+
+function sectionPayloadForDiff(snapshot, key) {
+  if (key === 'storage') {
+    // Filesystems change frequently by a few KB and are rendered in-place in the Hero card;
+    // track breakdown + scanning separately so the 11-directory breakdown is only sent when it changes.
+    return {
+      breakdown: snapshot.storage.breakdown,
+      breakdownUpdatedAt: snapshot.storage.breakdownUpdatedAt,
+      scanning: snapshot.storage.scanning,
+    };
+  }
+  if (key === 'processes') {
+    // The dashboard only renders the top 6 processes; cap SSE ticks at 8 while /api/stats keeps all 15.
+    return {
+      totalCount: snapshot.processes.totalCount,
+      topCpu: snapshot.processes.topCpu.slice(0, 8),
+      topMem: snapshot.processes.topMem.slice(0, 8),
+    };
+  }
+  return snapshot[key];
+}
 
 setOnCleanupHook(invalidateRunnerWorkSizes);
 
@@ -161,13 +183,19 @@ async function sampleOnce({ forceActive = false } = {}) {
         hardware,
         revs: null,
       };
+      const fsJson = JSON.stringify(snapshot.storage.filesystems);
+      if (fsJson !== lastFilesystemsJson) {
+        lastFilesystemsJson = fsJson;
+        delta.filesystems = snapshot.storage.filesystems;
+      }
       for (let i = 0; i < DELTA_SECTIONS.length; i++) {
         const key = DELTA_SECTIONS[i];
-        const json = JSON.stringify(snapshot[key]);
+        const value = sectionPayloadForDiff(snapshot, key);
+        const json = JSON.stringify(value);
         if (json !== sectionJson[key]) {
           sectionJson[key] = json;
           sectionRevs[key] += 1;
-          delta[key] = snapshot[key];
+          delta[key] = value;
         }
       }
       delta.revs = { ...sectionRevs };
@@ -416,9 +444,10 @@ const server = http.createServer(async (req, res) => {
 
       if (!closed && latestSnapshot) {
         // Ensure sectionJson/revs match latestSnapshot before delta ticks begin
+        lastFilesystemsJson = JSON.stringify(latestSnapshot.storage.filesystems);
         for (let i = 0; i < DELTA_SECTIONS.length; i++) {
           const key = DELTA_SECTIONS[i];
-          const json = JSON.stringify(latestSnapshot[key]);
+          const json = JSON.stringify(sectionPayloadForDiff(latestSnapshot, key));
           if (json !== sectionJson[key]) {
             sectionJson[key] = json;
             sectionRevs[key] += 1;
