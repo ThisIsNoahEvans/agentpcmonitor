@@ -5,6 +5,7 @@
 
 export const CATEGORIES = [
   { id: 'agent-input', label: 'Agent needs you', hint: 'Approvals and questions waiting in T3 Code' },
+  { id: 'agent-health', label: 'Agent health', hint: 'Hung runs, runaway CPU or memory, process pile-ups' },
   { id: 'agent-done', label: 'Agent finished or failed', hint: 'Runs over 2 minutes, any failure, scheduled task errors' },
   { id: 'limits', label: 'AI limits', hint: 'Nearly used up, reached, available again, sign-in problems' },
   { id: 'runners', label: 'GitHub runners', hint: 'Failed jobs, runner down, offline or restarting' },
@@ -155,6 +156,25 @@ function dockerConditions(s, out, { dockerSeen }) {
   }
 }
 
+const RUNAWAY_TITLE = { cpu: 'Agent using too much CPU', rss: 'Agent using too much memory', procs: 'Agent is spawning processes' };
+
+function agentHealthConditions(s, out) {
+  const h = s.t3?.health;
+  if (!h) return;
+  for (const r of h.stuck) {
+    out.push({
+      key: `stuck:${r.id}`, category: 'agent-health', raise: true, clear: false, holdSec: 0, absentClears: true,
+      title: 'Agent looks stuck', body: `${[r.project, r.title].filter(Boolean).join(' · ')} — no activity for ${r.idleMin}m`,
+    });
+  }
+  for (const r of h.runaway) {
+    out.push({
+      key: `runaway:${r.pid}:${r.kind}`, category: 'agent-health', raise: true, clear: false, holdSec: 0, absentClears: true, urgent: r.kind !== 'cpu',
+      title: RUNAWAY_TITLE[r.kind], body: `${r.workspace} — ${r.detail}`,
+    });
+  }
+}
+
 export function evaluateConditions(snapshot, context = {}) {
   const out = [];
   systemConditions(snapshot, out);
@@ -162,6 +182,7 @@ export function evaluateConditions(snapshot, context = {}) {
   limitConditions(snapshot, out);
   runnerConditions(snapshot, out);
   dockerConditions(snapshot, out, context);
+  agentHealthConditions(snapshot, out);
   return out;
 }
 
