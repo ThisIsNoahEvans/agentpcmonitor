@@ -64,8 +64,11 @@ Each device picks its own categories:
 | System | Memory ≥92%, swap ≥80%, CPU ≥95% for 15 min, hot CPU/GPU/NVMe, T3 Code down, PC restarted |
 | Storage | A disk passes 90%, then 96% |
 | Docker | A container is unhealthy or crash-looping, or the daemon stops responding |
+| Daily digest (off by default) | Once a day: runs finished/failed, agent questions, limit, runner and other alerts from the last 24h, and root disk change. Skipped when nothing happened; a missed run is sent once on next start |
 
 Most readings must persist before they fire, and each fires once until it recovers. More than four at once arrive as one summary. Thresholds are in `src/notify/rules.js`. `APM_MIN_RUN_SEC` changes the 2-minute run threshold.
+
+The digest time is `APM_DIGEST_TIME` (`HH:MM`, default `08:00`, `off` disables) in `APM_DIGEST_TZ` (default: this PC's zone). **Send test digest** in the Alerts sheet previews it.
 
 Notifications are sent from this PC, so none can arrive while it is off or has no internet. Keys, subscriptions and alert history are in `~/.local/share/agentpcmonitor/` (`APM_DATA_DIR`).
 
