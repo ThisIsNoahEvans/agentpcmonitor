@@ -286,3 +286,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .wt-orphan { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); font-size: 0.85rem; }
 .wt-orphan b.safe { color: var(--ok); }
 .wt-orphan b.unsafe { color: var(--warn); }
+/* Agent timeline */
+.timeline { position: relative; }
+.tl-ranges { display: inline-flex; gap: 6px; margin-left: auto; }
+.tl-range.active { color: var(--text); border-color: var(--cpu); }
+.tl-stats { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 10px; font-size: 0.85rem; }
+.tl-body { overflow-x: auto; }
+.tl-body svg { display: block; width: 100%; min-width: 520px; }
+.tl-body text { fill: var(--muted); font-size: 10px; }
+.tl-run.running { fill: var(--cpu); }
+.tl-run.finished { fill: var(--ok); opacity: 0.75; }
+.tl-run.failed { fill: var(--bad); }
+.tl-run.cancelled { fill: var(--faint); }
+.tl-run.waiting { fill: var(--warn); }
+.tl-line { fill: none; stroke-width: 1.5; }
+.tl-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.8rem; max-width: 260px; }

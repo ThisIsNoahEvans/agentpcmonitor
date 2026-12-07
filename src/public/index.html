@@ -50,6 +50,19 @@
     </section>
 
     <!-- Bottom three -->
+    <section class="card timeline" id="timeline">
+      <div class="card-head">
+        <h2>Agent timeline</h2>
+        <span class="tl-ranges">
+          <button class="btn ghost tl-range active" data-range="24h">24h</button>
+          <button class="btn ghost tl-range" data-range="7d">7d</button>
+        </span>
+      </div>
+      <div id="tl-stats" class="tl-stats muted"></div>
+      <div id="tl-body" class="tl-body"></div>
+      <div id="tl-tip" class="tl-tip hidden"></div>
+    </section>
+
     <section class="bottom">
       <article class="card">
         <div class="card-head">
@@ -127,5 +140,6 @@
   <script type="module" src="/app.js?v=10"></script>
   <script type="module" src="/alerts.js?v=10"></script>
   <script type="module" src="/worktrees.js?v=1"></script>
+  <script type="module" src="/timeline.js?v=1"></script>
 </body>
 </html>

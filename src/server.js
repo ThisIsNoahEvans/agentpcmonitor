@@ -17,6 +17,7 @@ import { collectSystem } from './collectors/system.js';
 import { queryUserUnits } from './collectors/systemdUnits.js';
 import { collectT3 } from './collectors/t3.js';
 import { collectWorktrees } from './collectors/worktrees.js';
+import { getTimeline, recordLoad } from './collectors/timeline.js';
 import { createNotifier } from './notify/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -156,6 +157,7 @@ async function sampleOnce({ forceActive = false } = {}) {
     };
 
     latestSnapshot = snapshot;
+    recordLoad(snapshot);
     notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
 
     const point = {
@@ -252,6 +254,7 @@ const STATIC_FILES = new Map([
   ['/app.js', path.join(PUBLIC_DIR, 'app.js')],
   ['/alerts.js', path.join(PUBLIC_DIR, 'alerts.js')],
   ['/worktrees.js', path.join(PUBLIC_DIR, 'worktrees.js')],
+  ['/timeline.js', path.join(PUBLIC_DIR, 'timeline.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -394,6 +397,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && pathname === '/api/worktrees') {
     return sendJson(req, res, 200, await collectWorktrees());
+  }
+
+  if (req.method === 'GET' && pathname === '/api/timeline') {
+    const range = url.searchParams.get('range') === '7d' ? 7 * 86_400_000 : 86_400_000;
+    return sendJson(req, res, 200, await getTimeline(range));
   }
 
   if (req.method === 'GET' && pathname === '/api/runners') {
