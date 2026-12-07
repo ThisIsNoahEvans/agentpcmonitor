@@ -301,3 +301,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tl-run.waiting { fill: var(--warn); }
 .tl-line { fill: none; stroke-width: 1.5; }
 .tl-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.8rem; max-width: 260px; }
+
+
+.badge-health { padding: 2px 8px; border-radius: 99px; background: rgba(239, 68, 68, 0.18); color: #f87171; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
+.health-row { padding: 8px 14px; font-size: 0.85rem; color: var(--muted); }

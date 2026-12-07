@@ -357,6 +357,13 @@ function renderRunners(rd, force = false) {
   }).join('');
 }
 
+const HEALTH_LABEL = { cpu: 'High CPU', rss: 'High memory', procs: 'Process pile-up' };
+function healthBadge(a) {
+  const issues = a.health?.issues;
+  if (!issues?.length) return '';
+  return ` <span class="badge-health" title="${esc(issues.map((i) => i.detail).join('; '))}">${issues.map((i) => HEALTH_LABEL[i.kind]).join(' · ')}</span>`;
+}
+
 function renderT3(t3, force = false) {
   if (!force && renderedRevs.t3 === revs.t3) return;
   renderedRevs.t3 = revs.t3;
@@ -364,14 +371,15 @@ function renderT3(t3, force = false) {
   setText($('t3-meta'), `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
   const agents = t3.agents.length
     ? t3.agents.map((a) => `<div class="agent">
-        <span class="who">${pdot(a)}${esc(a.account || a.provider)}</span>
+        <span class="who">${pdot(a)}${esc(a.account || a.provider)}${healthBadge(a)}</span>
         <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace)}${a.model ? ` <span class="model">${esc(a.model)}</span>` : ''}</span>
         <span class="n num">${a.cpuPct.toFixed(0)}%</span>
         <span class="n num">${fmtBytes(a.rssBytes)}</span>
       </div>`).join('')
     : '<div class="empty">No agents running</div>';
   const wts = t3.worktrees.byProject.map((w) => `<span class="wt">${esc(w.project)}<b>${w.count}</b></span>`).join('');
-  $('agents').innerHTML = agents + (wts ? `<div class="worktrees"><span class="wt">Worktrees<b>${t3.worktrees.total}</b></span>${wts}</div>` : '');
+  const stuck = (t3.health?.stuck || []).map((r) => `<div class="health-row"><span class="badge-health" title="No T3 activity for ${r.idleMin} minutes">Stuck ${r.idleMin}m</span> ${esc([r.project, r.title].filter(Boolean).join(' · '))}</div>`).join('');
+  $('agents').innerHTML = stuck + agents + (wts ? `<div class="worktrees"><span class="wt">Worktrees<b>${t3.worktrees.total}</b></span>${wts}</div>` : '');
 }
 
 function renderProcs(force = false) {
