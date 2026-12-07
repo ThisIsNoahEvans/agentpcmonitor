@@ -17,6 +17,7 @@ export const CATEGORIES = [
   { id: 'digest', label: 'Daily digest', hint: 'One summary of the last 24 hours', optIn: true },
 ];
 
+import { forecastConditions } from './forecastRules.js';
 import { smartConditions } from './smartRules.js';
 
 const pct = (v) => `${Math.round(v)}%`;
@@ -185,6 +186,7 @@ export function evaluateConditions(snapshot, context = {}) {
   systemConditions(snapshot, out);
   storageConditions(snapshot, out);
   smartConditions(snapshot, out);
+  forecastConditions(snapshot, out);
   limitConditions(snapshot, out);
   runnerConditions(snapshot, out);
   dockerConditions(snapshot, out, context);

@@ -22,6 +22,7 @@ import { collectT3 } from './collectors/t3.js';
 import { collectWorktrees } from './collectors/worktrees.js';
 import { getTimeline, recordLoad } from './collectors/timeline.js';
 import { createHistory, METRICS, RANGES } from './history/store.js';
+import { createTracker } from './forecast/tracker.js';
 import { createNotifier } from './notify/index.js';
 import { DATA_DIR } from './notify/store.js';
 
@@ -92,6 +93,8 @@ function broadcastSse(eventName, dataObj) {
 const metricsHistory = createHistory({ dir: path.join(DATA_DIR, 'history') });
 const historyEnabled = process.env.APM_HISTORY !== 'off';
 if (historyEnabled) await metricsHistory.load().catch((err) => console.error('[history] load failed:', err.message));
+
+const forecastTracker = await createTracker();
 
 const notifier = await createNotifier({
   onAlerts(payload) {
@@ -169,6 +172,8 @@ async function sampleOnce({ forceActive = false } = {}) {
       storage,
     };
 
+    forecastTracker.observe(snapshot, ts);
+    snapshot.forecasts = forecastTracker.forecasts(ts);
     latestSnapshot = snapshot;
     recordLoad(snapshot);
     notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
@@ -290,6 +295,7 @@ const STATIC_FILES = new Map([
   ['/worktrees.js', path.join(PUBLIC_DIR, 'worktrees.js')],
   ['/timeline.js', path.join(PUBLIC_DIR, 'timeline.js')],
   ['/history.js', path.join(PUBLIC_DIR, 'history.js')],
+  ['/forecast.js', path.join(PUBLIC_DIR, 'forecast.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -449,6 +455,11 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === 'GET' && pathname === '/api/forecasts') {
+    await ensureFreshSnapshot(false);
+    return sendJson(req, res, 200, latestSnapshot.forecasts);
+  }
+
   if (req.method === 'GET' && pathname === '/api/runners') {
     await ensureFreshSnapshot(true);
     return sendJson(req, res, 200, latestSnapshot.runners);
@@ -590,7 +601,7 @@ function shutdown() {
       res.end();
     } catch {}
   }
-  server.close(() => process.exit(0));
+  Promise.resolve(forecastTracker.save()).finally(() => server.close(() => process.exit(0)));
 }
 
 process.on('SIGINT', shutdown);
