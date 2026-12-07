@@ -305,12 +305,30 @@ function pdot(a) {
   return `<span class="pdot p-${esc(a.provider)}"${c}></span>`;
 }
 
+function miniBar(pct, label, short) {
+  const ok = Number.isFinite(pct);
+  const v = ok ? Math.max(0, Math.min(100, pct)) : 0;
+  const c = v >= 90 ? 'var(--bad)' : v >= 70 ? 'var(--warn)' : 'var(--ok)';
+  return `<span class="mb" title="${esc(label)}"><em>${short}</em><span class="bar"><span style="width:${v}%;background:${c}"></span></span><b class="num">${ok ? `${Math.round(v)}%` : '–'}</b></span>`;
+}
+
+// One-line account summary for the Overview tab.
+function compactLimit(a) {
+  const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>`;
+  if (a.status === 'untracked') return `<div class="cl untracked">${name}<span class="cl-note">no limits</span></div>`;
+  if (a.status === 'error' || (!a.updatedAt && a.note && !Number.isFinite(a.weeklyUsedPct) && !Number.isFinite(a.sessionUsedPct))) {
+    return `<div class="cl err" title="${esc(a.note || '')}">${name}<span class="cl-note bad">${a.status === 'error' ? 'error' : 'unavailable'}</span></div>`;
+  }
+  return `<div class="cl ${a.limitReached ? 'capped' : ''}">${name}${miniBar(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h')}${miniBar(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk')}</div>`;
+}
+
 function renderLimits(l, force = false) {
   if (!l?.accounts) return;
   if (!force && renderedRevs.limits === revs.limits) return;
   renderedRevs.limits = revs.limits;
 
   setText($('limits-meta'), l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${new Date(l.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'waiting…');
+  $('limits-compact').innerHTML = l.accounts.map(compactLimit).join('');
   $('limits-grid').innerHTML = l.accounts.map((a) => {
     let tag = '<span class="tag">checking</span>';
     if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
@@ -378,9 +396,8 @@ function renderT3(t3, force = false) {
         <span class="n num">${fmtBytes(a.rssBytes)}</span>
       </div>`).join('')
     : '<div class="empty">No agents running</div>';
-  const wts = t3.worktrees.byProject.map((w) => `<span class="wt">${esc(w.project)}<b>${w.count}</b></span>`).join('');
   const stuck = (t3.health?.stuck || []).map((r) => `<div class="health-row"><span class="badge-health" title="No T3 activity for ${r.idleMin} minutes">Stuck ${r.idleMin}m</span> ${esc([r.project, r.title].filter(Boolean).join(' · '))}</div>`).join('');
-  $('agents').innerHTML = stuck + agents + (wts ? `<div class="worktrees"><span class="wt">Worktrees<b>${t3.worktrees.total}</b></span>${wts}</div>` : '');
+  $('agents').innerHTML = stuck + agents;
 }
 
 function renderProcs(force = false) {
@@ -441,14 +458,14 @@ function renderChips(s) {
   if (key === lastChipsKey) return;
   lastChipsKey = key;
 
-  const chip = (cls, label, val) => `<span class="chip ${cls}"><i></i>${label} <b>${val}</b></span>`;
+  const chip = (cls, label, val, to) => `<a class="chip ${cls}" href="#${to}" data-goto="${to}"><i></i>${label} <b>${val}</b></a>`;
   const out = [];
-  if (l?.accounts) out.push(chip(l.limitedCount ? 'warn' : 'ok', 'AI', l.limitedCount ? `${l.limitedCount} capped` : 'ok'));
+  if (l?.accounts) out.push(chip(l.limitedCount ? 'warn' : 'ok', 'AI', l.limitedCount ? `${l.limitedCount} capped` : 'ok', 'ai'));
   if (r?.summary?.total) {
-    out.push(chip(badRunner ? 'bad' : r.alerts.length ? 'warn' : 'ok', 'Runners', `${r.summary.busy}/${r.summary.total} busy`));
+    out.push(chip(badRunner ? 'bad' : r.alerts.length ? 'warn' : 'ok', 'Runners', `${r.summary.busy}/${r.summary.total} busy`, 'machine'));
   }
-  out.push(chip(s.t3.service.active ? 'ok' : 'bad', 'T3 Code', `${s.t3.agents.length} agents`));
-  if (s.docker?.available) out.push(chip(s.docker.running ? 'ok' : '', 'Docker', `${s.docker.running} up`));
+  out.push(chip(s.t3.service.active ? 'ok' : 'bad', 'T3 Code', `${s.t3.agents.length} agents`, 'agents'));
+  if (s.docker?.available) out.push(chip(s.docker.running ? 'ok' : '', 'Docker', `${s.docker.running} up`, 'storage'));
   $('status-chips').innerHTML = out.join('');
 }
 

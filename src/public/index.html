@@ -13,10 +13,11 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=11">
+  <link rel="stylesheet" href="/style.css?v=13">
 </head>
 <body>
-  <header class="top">
+  <div class="shell">
+  <aside class="side">
     <div class="brand">
       <span class="logo">A</span>
       <div>
@@ -25,54 +26,82 @@
       </div>
     </div>
     <div id="status-chips" class="chips"></div>
-    <div id="live" class="live"><span class="dot"></span><span id="live-text">Connecting</span></div>
-    <button id="btn-reauth" class="btn primary hidden">Sign in again</button>
-    <button id="btn-alerts" class="btn bell">Alerts<span id="alerts-badge" class="badge hidden"></span></button>
-  </header>
+    <nav class="tabs" role="tablist" aria-label="Sections" aria-orientation="vertical">
+      <button class="tab" role="tab" data-tab="overview">Overview</button>
+      <button class="tab" role="tab" data-tab="ai">AI</button>
+      <button class="tab" role="tab" data-tab="agents">Agents</button>
+      <button class="tab" role="tab" data-tab="machine">Machine</button>
+      <button class="tab" role="tab" data-tab="storage">Storage</button>
+    </nav>
+    <div class="side-foot">
+      <div id="live" class="live"><span class="dot"></span><span id="live-text">Connecting</span></div>
+      <button id="btn-reauth" class="btn primary hidden">Sign in again</button>
+      <button id="btn-alerts" class="btn bell">Alerts<span id="alerts-badge" class="badge hidden"></span></button>
+    </div>
+  </aside>
 
-  <main class="grid">
-    <!-- Hero metrics -->
-    <section class="hero">
-      <article class="card metric" id="m-cpu"></article>
-      <article class="card metric" id="m-mem"></article>
-      <article class="card metric" id="m-gpu"></article>
-      <article class="card metric" id="m-disk"></article>
+  <main class="content">
+    <!-- Overview -->
+    <section class="panel" id="tab-overview" role="tabpanel" data-panel="overview">
+      <section class="hero">
+        <article class="card metric" id="m-cpu"></article>
+        <article class="card metric" id="m-mem"></article>
+        <article class="card metric" id="m-gpu"></article>
+        <article class="card metric" id="m-disk"></article>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>AI limits</h2>
+          <a class="more" href="#ai" data-goto="ai">Details</a>
+        </div>
+        <div id="limits-compact" class="limits-compact"></div>
+      </section>
     </section>
 
-    <!-- AI limits -->
-    <section class="card limits">
-      <div class="card-head">
-        <h2>AI limits</h2>
-        <span id="limits-meta" class="muted"></span>
-        <button id="btn-refresh-limits" class="btn ghost">Refresh</button>
-      </div>
-      <div id="limits-grid" class="limits-grid"></div>
+    <!-- AI -->
+    <section class="panel" id="tab-ai" role="tabpanel" data-panel="ai">
+      <section class="card limits">
+        <div class="card-head">
+          <h2>AI limits</h2>
+          <span id="limits-meta" class="muted"></span>
+          <button id="btn-refresh-limits" class="btn ghost">Refresh</button>
+        </div>
+        <div id="limits-grid" class="limits-grid"></div>
+      </section>
+      <section class="card usage">
+        <div class="card-head">
+          <h2>Usage by project</h2>
+          <span id="usage-meta" class="muted"></span>
+        </div>
+        <div id="usage-body"></div>
+      </section>
     </section>
 
-    <!-- Project usage -->
-    <section class="card usage">
-      <div class="card-head">
-        <h2>Usage by project</h2>
-        <span id="usage-meta" class="muted"></span>
-      </div>
-      <div id="usage-body"></div>
+    <!-- Agents -->
+    <section class="panel" id="tab-agents" role="tabpanel" data-panel="agents">
+      <article class="card">
+        <div class="card-head">
+          <h2>T3 Code</h2>
+          <span id="t3-meta" class="muted"></span>
+        </div>
+        <div id="agents" class="agents"></div>
+      </article>
+      <section class="card timeline" id="timeline">
+        <div class="card-head">
+          <h2>Agent timeline</h2>
+          <span class="tl-ranges">
+            <button class="btn ghost tl-range active" data-range="24h">24h</button>
+            <button class="btn ghost tl-range" data-range="7d">7d</button>
+          </span>
+        </div>
+        <div id="tl-stats" class="tl-stats muted"></div>
+        <div id="tl-body" class="tl-body"></div>
+        <div id="tl-tip" class="tl-tip hidden"></div>
+      </section>
     </section>
 
-    <!-- Bottom three -->
-    <section class="card timeline" id="timeline">
-      <div class="card-head">
-        <h2>Agent timeline</h2>
-        <span class="tl-ranges">
-          <button class="btn ghost tl-range active" data-range="24h">24h</button>
-          <button class="btn ghost tl-range" data-range="7d">7d</button>
-        </span>
-      </div>
-      <div id="tl-stats" class="tl-stats muted"></div>
-      <div id="tl-body" class="tl-body"></div>
-      <div id="tl-tip" class="tl-tip hidden"></div>
-    </section>
-
-    <section class="bottom">
+    <!-- Machine -->
+    <section class="panel cols" id="tab-machine" role="tabpanel" data-panel="machine">
       <article class="card">
         <div class="card-head">
           <h2>GitHub runners</h2>
@@ -80,23 +109,6 @@
         </div>
         <div id="runners-alerts"></div>
         <div id="runners-grid" class="runners-grid"></div>
-      </article>
-
-      <article class="card" id="worktrees-card">
-        <div class="card-head">
-          <h2>Worktrees</h2>
-          <span id="wt-meta" class="muted"></span>
-        </div>
-        <div id="wt-table" class="wt-table"></div>
-        <div id="wt-orphans"></div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <h2>T3 Code</h2>
-          <span id="t3-meta" class="muted"></span>
-        </div>
-        <div id="agents" class="agents"></div>
         <div class="sub-head">
           <h3>Top processes</h3>
           <div class="seg">
@@ -106,7 +118,18 @@
         </div>
         <div id="procs" class="procs"></div>
       </article>
+      <article class="card" id="worktrees-card">
+        <div class="card-head">
+          <h2>Worktrees</h2>
+          <span id="wt-meta" class="muted"></span>
+        </div>
+        <div id="wt-table" class="wt-table"></div>
+        <div id="wt-orphans"></div>
+      </article>
+    </section>
 
+    <!-- Storage -->
+    <section class="panel" id="tab-storage" role="tabpanel" data-panel="storage">
       <article class="card">
         <div class="card-head">
           <h2>Storage</h2>
@@ -118,12 +141,17 @@
           </div>
         </div>
         <div id="cleanup-banner" class="banner hidden"></div>
-        <div id="dirs" class="dirs"></div>
-        <div id="smart" class="smart"></div>
-        <div id="docker" class="docker"></div>
+        <div class="storage-cols">
+          <div>
+            <div id="dirs" class="dirs"></div>
+            <div id="smart" class="smart"></div>
+          </div>
+          <div id="docker" class="docker"></div>
+        </div>
       </article>
     </section>
   </main>
+  </div>
 
   <dialog id="alerts-sheet" class="sheet">
     <div class="sheet-head">
@@ -174,13 +202,14 @@
     </div>
   </dialog>
 
-  <script type="module" src="/app.js?v=11"></script>
+  <script type="module" src="/app.js?v=13"></script>
   <script type="module" src="/alerts.js?v=11"></script>
   <script type="module" src="/forecast.js?v=1"></script>
   <script type="module" src="/worktrees.js?v=1"></script>
   <script type="module" src="/timeline.js?v=1"></script>
   <script type="module" src="/history.js?v=1"></script>
   <script type="module" src="/actions.js?v=1"></script>
-  <script type="module" src="/usage.js?v=1"></script>
+  <script type="module" src="/usage.js?v=2"></script>
+  <script type="module" src="/tabs.js?v=1"></script>
 </body>
 </html>
