@@ -9,6 +9,7 @@ import { collectHardware, setHardwareMode, stopHardware } from './collectors/har
 import { collectProviderLimits, refreshProviderLimits } from './collectors/limits.js';
 import { collectProcesses } from './collectors/processes.js';
 import { scanProcesses } from './collectors/procScan.js';
+import { getProviderAccounts } from './collectors/providers.js';
 import { collectRunners, getDiscoveredRunnerUnits, invalidateRunnerWorkSizes } from './collectors/runners.js';
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup, setOnCleanupHook } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
@@ -116,15 +117,16 @@ async function sampleOnce({ forceActive = false } = {}) {
 
     // Single native /proc scan (active mode only — no alert rule needs top processes)
     // + single batched `systemctl --user show` for t3code and all runners
-    const [unitMap, procScan] = await Promise.all([
+    const [unitMap, accounts] = await Promise.all([
       queryUserUnits(allUnits, { maxAgeMs: active ? 4_000 : 15_000 }),
-      active ? Promise.resolve(scanProcesses({ limit: 15 })) : Promise.resolve(null),
+      active ? getProviderAccounts() : Promise.resolve([]),
     ]);
+    const procScan = active ? scanProcesses({ limit: 15, accounts }) : null;
 
     const [system, hardware, t3, runners, docker, processes, storage] = await Promise.all([
       collectSystem({ active }),
       collectHardware(),
-      collectT3({ procScan, unitMap, active }),
+      collectT3({ procScan, unitMap, accounts, active }),
       collectRunners({ procScan, unitMap, active }),
       collectDocker({ active }),
       collectProcesses(15, { procScan, skipScan: !active }),

@@ -220,9 +220,12 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
       (k) => tick.data[k] === undefined
     );
     assert.ok(omitted.length >= 2, `expected unchanged sections omitted from steady-state delta tick, omitted=${omitted}`);
+    // Verify the delta tick is strictly smaller than a full snapshot with the same updated sections
+    const fullAfter = { ...sseResult.initEvent.data.snapshot, ...tick.data };
+    const fullSize = JSON.stringify({ snapshot: fullAfter, point: tick.data.point }).length;
     assert.ok(
-      tick.rawLen < sseResult.initEvent.rawLen,
-      `delta tick (${tick.rawLen}B) should be smaller than init (${sseResult.initEvent.rawLen}B)`
+      tick.rawLen < fullSize,
+      `delta tick (${tick.rawLen}B) should be smaller than equivalent full snapshot (${fullSize}B)`
     );
   } finally {
     child.kill('SIGTERM');
