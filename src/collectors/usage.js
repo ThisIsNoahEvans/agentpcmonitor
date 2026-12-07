@@ -29,8 +29,9 @@ function loadProjectRoots() {
   try {
     db = new DatabaseSync(STATE_DB, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 2000');
-    const projects = db.prepare('SELECT project_id AS id, title, workspace_root AS root FROM projection_projects WHERE deleted_at IS NULL').all();
-    const threads = db.prepare('SELECT project_id AS projectId, worktree_path AS path FROM projection_threads WHERE worktree_path IS NOT NULL AND deleted_at IS NULL').all();
+    const projects = db.prepare('SELECT project_id AS id, title, workspace_root AS root FROM projection_projects').all();
+    const threads = db.prepare(`SELECT project_id AS projectId, json_extract(payload_json, '$.worktreePath') AS path FROM orchestration_v2_projection_threads WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL`).all();
+    // Deleted threads and projects stay in, so their past usage keeps its project.
     const roots = [...projects.map((p) => ({ path: p.root, projectId: p.id })), ...threads];
     return { projects: projects.map(({ id, title }) => ({ id, title })), roots };
   } catch {
