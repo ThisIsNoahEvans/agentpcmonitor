@@ -320,6 +320,7 @@ const STATIC_FILES = new Map([
   ['/timeline.js', path.join(PUBLIC_DIR, 'timeline.js')],
   ['/history.js', path.join(PUBLIC_DIR, 'history.js')],
   ['/forecast.js', path.join(PUBLIC_DIR, 'forecast.js')],
+  ['/actions.js', path.join(PUBLIC_DIR, 'actions.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
