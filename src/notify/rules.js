@@ -92,8 +92,8 @@ function limitConditions(s, out) {
     if (!a.updatedAt) continue;
 
     const windows = [
-      ['session', '5-hour', a.sessionUsedPct, a.sessionResetsAt],
-      ['weekly', 'weekly', a.weeklyUsedPct, a.weeklyResetsAt],
+      ['session', a.sessionLabel || '5-hour', a.sessionUsedPct, a.sessionResetsAt],
+      ['weekly', a.weeklyLabel || 'weekly', a.weeklyUsedPct, a.weeklyResetsAt],
     ];
     const full = windows.filter(([, , used]) => used >= 100);
     const reached = Boolean(a.limitReached) || full.length > 0;

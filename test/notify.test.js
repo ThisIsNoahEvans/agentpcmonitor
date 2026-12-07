@@ -108,3 +108,10 @@ test('payloads decrypt with the subscriber keys (RFC 8291)', () => {
   assert.equal(plain.subarray(0, -1).toString(), 'hello');
   assert.equal(plain.at(-1), 2);
 });
+
+test('AI limit notifications use the provider window labels', async () => {
+  const { evaluateConditions } = await import('../src/notify/rules.js');
+  const s = snapshot({ limits: { accounts: [{ id: 'cursor', label: 'Grok Build', updatedAt: T0, sessionUsedPct: 92, sessionLabel: 'Cursor Models', weeklyUsedPct: 10, weeklyLabel: 'Overall' }] } });
+  const near = evaluateConditions(s).find((c) => c.key === 'limit-near:cursor:session');
+  assert.match(near.body, /^Cursor Models limit nearly used up/);
+});
