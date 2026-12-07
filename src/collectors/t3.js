@@ -42,25 +42,69 @@ async function getT3ServiceStatus() {
   }
 }
 
+const HOME_DIR = process.env.HOME || '/home/noah';
+// Antigravity account dirs under ~/.t3/userdata/providers/antigravity/<hash>
+const AG_ACCOUNTS = [
+  ['ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32', 'Antigravity 1 · NJM'],
+  ['6366cc49152c60b904e080a47f687ba41590d5bbafc2bb7ed681889cb5a10318', 'Antigravity 2 · NJE'],
+];
+
+async function readEnv(pid) {
+  try {
+    return (await fs.readFile(`/proc/${pid}/environ`, 'utf8')).split('\0');
+  } catch {
+    return [];
+  }
+}
+
+// Which login/account an agent process runs under, matching the AI limits cards.
+async function resolveAccount(pid, provider, args) {
+  const env = await readEnv(pid);
+  const get = (k) => env.find((e) => e.startsWith(`${k}=`))?.slice(k.length + 1);
+  if (provider === 'Claude') {
+    const dir = (get('CLAUDE_CONFIG_DIR') || `${HOME_DIR}/.claude`).replace(/\/+$/, '');
+    if (dir === `${HOME_DIR}/.claude`) return 'Claude 1';
+    if (dir === `${HOME_DIR}/.claude2`) return 'Claude 2';
+    return dir.replace(HOME_DIR, '~');
+  }
+  if (provider === 'Codex') return get('CODEX_HOME') ? get('CODEX_HOME').replace(HOME_DIR, '~') : 'Codex';
+  if (provider === 'Antigravity') {
+    const hay = env.join(' ') + ' ' + args;
+    const hit = AG_ACCOUNTS.find(([hash]) => hay.includes(hash));
+    return hit ? hit[1] : 'Antigravity (unknown)';
+  }
+  return null;
+}
+
+async function readCwd(pid) {
+  try {
+    return await fs.readlink(`/proc/${pid}/cwd`);
+  } catch {
+    return '';
+  }
+}
+
 async function getActiveAgents() {
   try {
     const { stdout } = await execFileAsync(
       'ps',
-      ['-eo', 'pid=,pcpu=,rss=,comm=,args='],
+      ['-eo', 'pid=,ppid=,pcpu=,rss=,comm=,args='],
       { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
     );
     const agents = [];
     for (const line of stdout.split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/);
       if (!m) continue;
       const pid = Number(m[1]);
-      const cpuPct = Number(m[2]);
-      const rssBytes = Number(m[3]) * 1024;
-      const comm = m[4];
-      const args = m[5];
+      // Skip the monitor's own helpers (e.g. `agy usage` from the limits collector).
+      if (Number(m[2]) === process.pid) continue;
+      const cpuPct = Number(m[3]);
+      const rssBytes = Number(m[4]) * 1024;
+      const comm = m[5];
+      const args = m[6];
 
       let provider = null;
-      if (args.includes('/.local/bin/claude') && args.includes('--output-format stream-json')) {
+      if (comm === 'claude' && args.includes('--output-format stream-json')) {
         provider = 'Claude';
       } else if (args.includes('codex') && (args.includes('app-server') || args.includes('exec'))) {
         provider = 'Codex';
@@ -75,13 +119,19 @@ async function getActiveAgents() {
       const wtMatch = args.match(/\/\.t3\/worktrees\/([^/\s]+)\/([^/\s"]+)/);
       const projMatch = args.match(/\/\.t3\/projects\/([^/\s"]+)/);
 
+      const cwd = await readCwd(pid);
+      const cwdWt = cwd.match(/\/\.t3\/worktrees\/([^/]+)\/([^/]+)/);
+      const cwdProj = cwd.match(/\/\.t3\/projects\/([^/]+)/);
       let workspace = 'default';
-      if (wtMatch) workspace = `${wtMatch[1]} / ${wtMatch[2].slice(0, 32)}`;
+      if (cwdWt) workspace = `${cwdWt[1]} / ${cwdWt[2].slice(0, 32)}`;
+      else if (cwdProj) workspace = cwdProj[1];
+      else if (wtMatch) workspace = `${wtMatch[1]} / ${wtMatch[2].slice(0, 32)}`;
       else if (projMatch) workspace = projMatch[1];
 
       agents.push({
         pid,
         provider,
+        account: await resolveAccount(pid, provider, args),
         model: modelMatch ? modelMatch[1] : null,
         workspace,
         cpuPct,

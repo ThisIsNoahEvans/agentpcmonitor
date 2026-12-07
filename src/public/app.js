@@ -159,8 +159,8 @@ function renderT3(t3) {
   $('t3-meta').textContent = `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`;
   const agents = t3.agents.length
     ? t3.agents.map((a) => `<div class="agent">
-        <span class="who"><span class="pdot p-${esc(a.provider)}"></span>${esc(a.provider)}</span>
-        <span class="ws">${esc(a.model && a.model !== '—' ? a.model : a.workspace)}</span>
+        <span class="who"><span class="pdot p-${esc(a.provider)}"></span>${esc(a.account || a.provider)}</span>
+        <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace)}${a.model ? ` <span class="model">${esc(a.model)}</span>` : ''}</span>
         <span class="n num">${a.cpuPct.toFixed(0)}%</span>
         <span class="n num">${fmtBytes(a.rssBytes)}</span>
       </div>`).join('')
