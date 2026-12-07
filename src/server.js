@@ -9,6 +9,7 @@ import { collectDocker, refreshDockerDf } from './collectors/docker.js';
 import { collectHardware, setHardwareMode, stopHardware } from './collectors/hardware.js';
 import { collectProviderLimits, refreshProviderLimits } from './collectors/limits.js';
 import { collectCpuPower } from './collectors/power.js';
+import { collectUsage } from './collectors/usage.js';
 import { collectProcesses } from './collectors/processes.js';
 import { scanProcesses } from './collectors/procScan.js';
 import { getProviderAccounts } from './collectors/providers.js';
@@ -176,6 +177,7 @@ async function sampleOnce({ forceActive = false } = {}) {
     await annotateAgentHealth(t3, { active });
     hardware.power = collectCpuPower();
     const limits = collectProviderLimits();
+    const usage = collectUsage(); // cached; refreshes in the background
 
     const ts = Date.now();
     if (active) lastActiveSampleAt = ts;
@@ -192,6 +194,7 @@ async function sampleOnce({ forceActive = false } = {}) {
       runners,
       docker,
       limits,
+      usage,
       processes,
       storage,
     };
@@ -321,6 +324,7 @@ const STATIC_FILES = new Map([
   ['/history.js', path.join(PUBLIC_DIR, 'history.js')],
   ['/forecast.js', path.join(PUBLIC_DIR, 'forecast.js')],
   ['/actions.js', path.join(PUBLIC_DIR, 'actions.js')],
+  ['/usage.js', path.join(PUBLIC_DIR, 'usage.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -516,6 +520,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/limits') {
     await ensureFreshSnapshot(false);
     return sendJson(req, res, 200, latestSnapshot.limits);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/usage') {
+    return sendJson(req, res, 200, collectUsage());
   }
 
   if (req.method === 'POST' && pathname === '/api/limits/refresh') {
