@@ -278,10 +278,22 @@ async function fetchOnce() {
   } catch {}
 }
 
+let stream = null;
+
+// An expired Cloudflare Access session answers with a redirect to its login.
+async function checkSignIn() {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store', redirect: 'manual' });
+    $('btn-reauth').classList.toggle('hidden', res.type !== 'opaqueredirect');
+  } catch {}
+}
+$('btn-reauth').addEventListener('click', () => location.reload());
+
 function connect() {
   fetchOnce();
-  const es = new EventSource('/api/stream');
-  es.addEventListener('open', () => { $('live').classList.remove('off'); $('live-text').textContent = 'Live'; });
+  stream?.close();
+  const es = (stream = new EventSource('/api/stream'));
+  es.addEventListener('open', () => { $('live').classList.remove('off'); $('live-text').textContent = 'Live'; $('btn-reauth').classList.add('hidden'); });
   es.addEventListener('init', (ev) => { const d = JSON.parse(ev.data); history = d.history || []; render(d.snapshot); });
   es.addEventListener('tick', (ev) => {
     const d = JSON.parse(ev.data);
@@ -289,7 +301,13 @@ function connect() {
     if (history.length > 90) history.shift();
     render(d.snapshot);
   });
-  es.addEventListener('error', () => { $('live').classList.add('off'); $('live-text').textContent = 'Reconnecting'; });
+  es.addEventListener('error', () => { $('live').classList.add('off'); $('live-text').textContent = 'Reconnecting'; checkSignIn(); });
 }
 
 connect();
+
+// iOS suspends background apps and their streams; start again on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { stream?.close(); stream = null; }
+  else if (!stream) { history = []; connect(); }
+});

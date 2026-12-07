@@ -27,7 +27,7 @@ export async function createNotifier() {
   let agentEvents = [];
   let agentPolledAt = 0;
   let busy = false;
-  let startedAt = Date.now();
+  const startedAt = Date.now();
 
   const saveDevices = () => writeJson('subscriptions.json', devices);
 
