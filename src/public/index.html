@@ -4,289 +4,84 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent PC Monitor</title>
-  <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css?v=5">
+  <link rel="stylesheet" href="/style.css?v=6">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <img src="/icon.svg" alt="" class="brand-icon">
-      <div class="brand-group">
+  <header class="top">
+    <div class="brand">
+      <span class="logo">A</span>
+      <div>
         <h1>Agent PC Monitor</h1>
-        <span id="host-badge" class="pill pill-muted">—</span>
-        <span id="host-sub" class="subline">Connecting…</span>
+        <p id="host-sub" class="muted">Connecting…</p>
       </div>
     </div>
-    <div class="topbar-right">
-      <div id="limits-pill" class="pill pill-muted">AI Limits: —</div>
-      <div id="runners-pill" class="pill pill-muted">Runners: —</div>
-      <div id="docker-pill" class="pill pill-muted">Docker: —</div>
-      <div id="t3-pill" class="pill pill-muted">T3 Code: —</div>
-      <div id="live-pill" class="pill pill-live"><span class="dot"></span><span id="live-text">Connecting</span></div>
-    </div>
+    <div id="status-chips" class="chips"></div>
+    <div id="live" class="live"><span class="dot"></span><span id="live-text">Connecting</span></div>
   </header>
 
-  <main class="container">
-    <!-- Row 1: Hardware KPIs -->
-    <section class="kpi-grid">
-      <article class="card kpi-card">
-        <div class="card-head">
-          <span class="card-title">CPU</span>
-          <span id="cpu-temp" class="badge">—</span>
-        </div>
-        <div class="kpi-main">
-          <span id="cpu-pct" class="kpi-value">—%</span>
-          <span id="cpu-freq" class="kpi-unit">— MHz</span>
-        </div>
-        <div class="chart-wrap"><svg id="chart-cpu" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
-        <div class="kpi-foot">
-          <span id="cpu-model" class="truncate">—</span>
-          <span id="cpu-load" class="mono">load —</span>
-        </div>
-      </article>
-
-      <article class="card kpi-card">
-        <div class="card-head">
-          <span class="card-title">Memory &amp; Swap</span>
-          <span id="mem-avail" class="badge">— free</span>
-        </div>
-        <div class="kpi-main">
-          <span id="mem-pct" class="kpi-value">—%</span>
-          <span id="mem-ratio" class="kpi-unit">— / —</span>
-        </div>
-        <div class="chart-wrap"><svg id="chart-mem" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
-        <div class="mini-bar-row">
-          <span class="mini-label">Swap</span>
-          <div class="bar-track"><div id="swap-bar" class="bar-fill bar-amber" style="width:0%"></div></div>
-          <span id="swap-text" class="mono mini-val">—</span>
-        </div>
-        <div class="kpi-foot">
-          <span id="mem-cache" class="mono">cache —</span>
-          <span id="mem-shared" class="mono">tmpfs —</span>
-        </div>
-      </article>
-
-      <article class="card kpi-card">
-        <div class="card-head">
-          <span class="card-title">GPU</span>
-          <span id="gpu-temp" class="badge">—</span>
-        </div>
-        <div class="kpi-main">
-          <span id="gpu-pct" class="kpi-value">—%</span>
-          <span id="gpu-power" class="kpi-unit">— W</span>
-        </div>
-        <div class="chart-wrap"><svg id="chart-gpu" class="sparkline" viewBox="0 0 240 44" preserveAspectRatio="none"></svg></div>
-        <div class="mini-bar-row">
-          <span class="mini-label">VRAM</span>
-          <div class="bar-track"><div id="vram-bar" class="bar-fill bar-purple" style="width:0%"></div></div>
-          <span id="vram-text" class="mono mini-val">—</span>
-        </div>
-        <div class="kpi-foot">
-          <span id="gpu-name" class="truncate">—</span>
-          <span id="gpu-state" class="mono">—</span>
-        </div>
-      </article>
-
-      <article class="card kpi-card">
-        <div class="card-head">
-          <span class="card-title">Storage &amp; I/O</span>
-          <span id="disk-avail" class="badge">— avail</span>
-        </div>
-        <div class="kpi-main">
-          <span id="disk-pct" class="kpi-value">—%</span>
-          <span id="disk-ratio" class="kpi-unit">— / —</span>
-        </div>
-        <div class="bar-track bar-lg"><div id="disk-bar" class="bar-fill bar-cyan" style="width:0%"></div></div>
-        <div class="mini-bar-row" id="nvme-row" style="display:none">
-          <span class="mini-label">NVMe</span>
-          <div class="bar-track"><div id="nvme-bar" class="bar-fill bar-cyan" style="width:0%"></div></div>
-          <span id="nvme-text" class="mono mini-val">—</span>
-        </div>
-        <div class="io-grid">
-          <div class="io-item">
-            <span class="io-label">Net ↓ / ↑</span>
-            <span id="net-io" class="mono">— / —</span>
-          </div>
-          <div class="io-item">
-            <span class="io-label">Disk R / W</span>
-            <span id="disk-io" class="mono">— / —</span>
-          </div>
-        </div>
-        <div class="kpi-foot">
-          <span id="tmp-usage" class="mono">/tmp —</span>
-          <span id="proc-count" class="mono">— procs</span>
-        </div>
-      </article>
+  <main class="grid">
+    <!-- Hero metrics -->
+    <section class="hero">
+      <article class="card metric" id="m-cpu"></article>
+      <article class="card metric" id="m-mem"></article>
+      <article class="card metric" id="m-gpu"></article>
+      <article class="card metric" id="m-disk"></article>
     </section>
 
-    <!-- Row 2: AI Provider Limits (Visual Donut Ring Gauges) -->
-    <section class="card compact-card" id="limits-section">
+    <!-- AI limits -->
+    <section class="card limits">
       <div class="card-head">
-        <div class="head-inline">
-          <h2>AI Provider Limits</h2>
-          <span id="limits-meta" class="subline">Checking Claude, Codex &amp; Antigravity quotas…</span>
-        </div>
-        <button id="btn-refresh-limits" class="btn btn-ghost" type="button">Refresh</button>
+        <h2>AI limits</h2>
+        <span id="limits-meta" class="muted"></span>
+        <button id="btn-refresh-limits" class="btn ghost">Refresh</button>
       </div>
       <div id="limits-grid" class="limits-grid"></div>
     </section>
 
-    <!-- Row 3: Full-Screen 3-Column Bento -->
-    <section class="bento-3">
-      <!-- Column 1: GitHub Runners + CPU Threads & Sensors -->
-      <div class="bento-col">
-        <article class="card compact-card" id="runners-section">
-          <div class="card-head">
-            <div class="head-inline">
-              <h2>GitHub Runners</h2>
-              <span id="runners-meta" class="subline">Discovering…</span>
-            </div>
-            <div class="btn-group">
-              <span id="runners-work-badge" class="badge">_work —</span>
-              <span id="runners-count-badge" class="badge">0/0</span>
-            </div>
-          </div>
+    <!-- Bottom three -->
+    <section class="bottom">
+      <article class="card">
+        <div class="card-head">
+          <h2>GitHub runners</h2>
+          <span id="runners-meta" class="muted"></span>
+        </div>
+        <div id="runners-alerts"></div>
+        <div id="runners-grid" class="runners-grid"></div>
+      </article>
 
-          <div id="runners-alerts" class="alert-stack hidden"></div>
+      <article class="card">
+        <div class="card-head">
+          <h2>T3 Code</h2>
+          <span id="t3-meta" class="muted"></span>
+        </div>
+        <div id="agents" class="agents"></div>
+        <div class="sub-head">
+          <h3>Top processes</h3>
+          <div class="seg">
+            <button id="tab-cpu" class="active">CPU</button>
+            <button id="tab-mem">RAM</button>
+          </div>
+        </div>
+        <div id="procs" class="procs"></div>
+      </article>
 
-          <div class="table-wrap">
-            <table class="compact-table">
-              <thead>
-                <tr>
-                  <th>Runner</th>
-                  <th>State</th>
-                  <th>Job</th>
-                  <th class="num">_work</th>
-                  <th class="num">RAM</th>
-                </tr>
-              </thead>
-              <tbody id="runners-body">
-                <tr><td colspan="5" class="empty">No self-hosted runners configured</td></tr>
-              </tbody>
-            </table>
+      <article class="card">
+        <div class="card-head">
+          <h2>Storage</h2>
+          <span id="storage-meta" class="muted"></span>
+          <div class="btns">
+            <button id="btn-refresh-storage" class="btn ghost">Rescan</button>
+            <button id="btn-dry-cleanup" class="btn ghost">Dry run</button>
+            <button id="btn-run-cleanup" class="btn primary">Clean</button>
           </div>
-        </article>
-
-        <article class="card compact-card">
-          <div class="card-head">
-            <h2>CPU Threads &amp; Thermals</h2>
-            <span id="cores-summary" class="badge">— threads</span>
-          </div>
-          <div id="cores-grid" class="cores-grid"></div>
-          <div class="section-divider">
-            <div id="sensors-grid" class="sensors-grid"></div>
-          </div>
-        </article>
-      </div>
-
-      <!-- Column 2: T3 Code Agents + Top Processes -->
-      <div class="bento-col">
-        <article class="card compact-card">
-          <div class="card-head">
-            <div class="head-inline">
-              <h2>T3 Code</h2>
-              <span id="t3-service-meta" class="subline">Checking…</span>
-            </div>
-            <span id="agent-count-badge" class="badge">0 agents</span>
-          </div>
-          <div class="table-wrap scroll-md">
-            <table class="compact-table">
-              <thead>
-                <tr>
-                  <th>Provider</th>
-                  <th>Model</th>
-                  <th>Workspace</th>
-                  <th class="num">CPU</th>
-                  <th class="num">RAM</th>
-                </tr>
-              </thead>
-              <tbody id="agents-body">
-                <tr><td colspan="5" class="empty">No active agent processes</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="section-divider">
-            <span class="section-label">Worktrees (<span id="wt-total">0</span>)</span>
-            <div id="wt-chips" class="chip-list"></div>
-          </div>
-        </article>
-
-        <article class="card compact-card">
-          <div class="card-head">
-            <h2>Top Processes</h2>
-            <div class="segmented" role="tablist">
-              <button id="tab-cpu" class="seg-btn active" type="button">CPU</button>
-              <button id="tab-mem" class="seg-btn" type="button">RAM</button>
-            </div>
-          </div>
-          <div class="table-wrap scroll-md">
-            <table class="compact-table">
-              <thead>
-                <tr>
-                  <th class="num">PID</th>
-                  <th>Process</th>
-                  <th class="num">CPU%</th>
-                  <th class="num">RAM</th>
-                </tr>
-              </thead>
-              <tbody id="procs-body">
-                <tr><td colspan="4" class="empty">Loading…</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </div>
-
-      <!-- Column 3: Storage, Directories, Docker & Hygiene -->
-      <div class="bento-col">
-        <article class="card compact-card full-height">
-          <div class="card-head">
-            <div class="head-inline">
-              <h2>Storage &amp; Hygiene</h2>
-              <span id="storage-scan-meta" class="subline">Scanning…</span>
-            </div>
-            <div class="btn-group">
-              <button id="btn-refresh-storage" class="btn btn-ghost" type="button">Rescan</button>
-              <button id="btn-dry-cleanup" class="btn btn-ghost" type="button">Dry Run</button>
-              <button id="btn-run-cleanup" class="btn btn-primary" type="button">Clean</button>
-            </div>
-          </div>
-
-          <div id="cleanup-banner" class="banner hidden"></div>
-
-          <div id="fs-list" class="fs-list"></div>
-
-          <div class="section-divider">
-            <span class="section-label">Top Directories</span>
-            <div id="dir-breakdown" class="breakdown-list"></div>
-          </div>
-
-          <div class="section-divider">
-            <div class="card-head">
-              <span class="section-label">Docker (<span id="docker-containers-summary">—</span>)</span>
-              <span id="docker-df-meta" class="subline"></span>
-            </div>
-            <div class="table-wrap">
-              <table class="compact-table">
-                <thead>
-                  <tr>
-                    <th>Type</th>
-                    <th class="num">Cnt</th>
-                    <th class="num">Size</th>
-                    <th class="num">Reclaim</th>
-                  </tr>
-                </thead>
-                <tbody id="docker-df-body">
-                  <tr><td colspan="4" class="empty">Checking Docker…</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </article>
-      </div>
+        </div>
+        <div id="cleanup-banner" class="banner hidden"></div>
+        <div id="dirs" class="dirs"></div>
+        <div id="docker" class="docker"></div>
+      </article>
     </section>
   </main>
 
-  <script type="module" src="/app.js?v=5"></script>
+  <script type="module" src="/app.js?v=6"></script>
 </body>
 </html>
