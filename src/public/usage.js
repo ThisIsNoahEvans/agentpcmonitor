@@ -28,7 +28,7 @@ export function renderUsage(u) {
   }
   $('usage-meta').textContent = `${u.source} · updated ${new Date(u.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   if (!u.projects.length) {
-    body.innerHTML = `<div class="usage-empty">No Claude usage in the last 30 days${u.accounts ? '' : ' (no Claude account found in T3 settings)'}. Codex and other providers are not counted yet.</div>`;
+    body.innerHTML = `<div class="usage-empty">No Claude or Codex usage in the last 30 days${u.accounts ? '' : ' (no Claude or Codex account found in T3 settings)'}. Other providers are not counted yet.</div>`;
     return;
   }
   const cell = (r) => `${fmtTokens(r.tokens)}${r.costUsd !== null ? `<div class="sub">$${r.costUsd.toFixed(2)}</div>` : ''}`;

@@ -15,7 +15,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
 - **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
-- **Usage by project:** Claude tokens per T3 project for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude's session logs (`<claude home>/projects/*.jsonl`) and maps each message's working directory to a T3 project, worktrees included. Codex and other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
+- **Usage by project:** Claude and Codex tokens per T3 project for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude session logs (`<claude home>/projects/**/*.jsonl`) and Codex rollouts (`<codex home>/sessions/**/*.jsonl`), and maps their working directories to a T3 project, worktrees included. Other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
 - **Docker:** container counts, health and `docker system df`.
