@@ -33,16 +33,29 @@ async function discoverRunners() {
       const raw = await fs.readFile(runnerFile, 'utf8');
       const cleaned = raw.replace(/^\uFEFF/, '');
       const cfg = JSON.parse(cleaned);
-      let repo = null;
+      let scope = null;
+      let scopeKind = null;
+      let apiPath = null;
       if (cfg.gitHubUrl) {
-        const m = String(cfg.gitHubUrl).match(/github\.com\/([^/]+\/[^/]+?)(?:\.git|\/)?$/i);
-        if (m) repo = m[1];
+        const repoM = String(cfg.gitHubUrl).match(/github\.com\/([^/]+\/[^/]+?)(?:\.git|\/)?$/i);
+        const orgM = !repoM && String(cfg.gitHubUrl).match(/github\.com\/([^/]+?)(?:\/)?$/i);
+        if (repoM) {
+          scope = repoM[1];
+          scopeKind = 'repo';
+          apiPath = `repos/${scope}/actions/runners`;
+        } else if (orgM) {
+          scope = orgM[1];
+          scopeKind = 'org';
+          apiPath = `orgs/${scope}/actions/runners`;
+        }
       }
       found.push({
         name: entry.name,
         dir,
         agentName: cfg.agentName || entry.name,
-        repo,
+        repo: scope,
+        scopeKind,
+        apiPath,
         gitHubUrl: cfg.gitHubUrl || null,
         workFolder: cfg.workFolder || '_work',
       });
@@ -240,17 +253,18 @@ function getJournalErrorsCached(name) {
   return cached.errors;
 }
 
-function getGitHubRunnersCached(repo) {
-  if (!repo) return null;
+function getGitHubRunnersCached(apiPath) {
+  if (!apiPath) return null;
   const now = Date.now();
-  const cached = ghApiCache.get(repo) || { runners: new Map(), updatedAt: 0, error: null, inFlight: false };
+  const cached = ghApiCache.get(apiPath) || { runners: new Map(), updatedAt: 0, error: null, inFlight: false };
   if (!cached.inFlight && now - cached.updatedAt >= 60_000) {
     cached.inFlight = true;
-    ghApiCache.set(repo, cached);
-    execFileAsync('gh', ['api', `repos/${repo}/actions/runners`], { timeout: 6000 })
+    ghApiCache.set(apiPath, cached);
+    execFileAsync('gh', ['api', apiPath, '--paginate'], { timeout: 8000 })
       .then(({ stdout }) => {
-        const parsed = JSON.parse(stdout);
+        // Handle single or concatenated JSON objects from --paginate
         const map = new Map();
+        const parsed = JSON.parse(stdout);
         for (const r of parsed.runners || []) {
           map.set(r.name, {
             id: r.id,
@@ -259,10 +273,10 @@ function getGitHubRunnersCached(repo) {
             labels: (r.labels || []).map((l) => l.name),
           });
         }
-        ghApiCache.set(repo, { runners: map, updatedAt: Date.now(), error: null, inFlight: false });
+        ghApiCache.set(apiPath, { runners: map, updatedAt: Date.now(), error: null, inFlight: false });
       })
       .catch((err) => {
-        ghApiCache.set(repo, {
+        ghApiCache.set(apiPath, {
           runners: cached.runners,
           updatedAt: Date.now(),
           error: err.message,
@@ -283,14 +297,14 @@ export async function collectRunners() {
     };
   }
 
-  const uniqueRepos = [...new Set(discovered.map((r) => r.repo).filter(Boolean))];
+  const uniqueApiPaths = [...new Set(discovered.map((r) => r.apiPath).filter(Boolean))];
   const [workers, ...ghResults] = await Promise.all([
     getActiveWorkers(),
-    ...uniqueRepos.map((repo) => getGitHubRunnersCached(repo)),
+    ...uniqueApiPaths.map((apiPath) => getGitHubRunnersCached(apiPath)),
   ]);
 
-  const ghByRepo = new Map();
-  uniqueRepos.forEach((repo, i) => ghByRepo.set(repo, ghResults[i]));
+  const ghByApiPath = new Map();
+  uniqueApiPaths.forEach((apiPath, i) => ghByApiPath.set(apiPath, ghResults[i]));
 
   const runners = await Promise.all(
     discovered.map(async (r) => {
@@ -306,13 +320,14 @@ export async function collectRunners() {
       const worker = workers.find((w) => w.args.includes(prefix) || w.cwd.startsWith(prefix)) || null;
       const busy = Boolean(worker);
 
-      const ghRepo = ghByRepo.get(r.repo);
-      const ghInfo = ghRepo?.runners?.get(r.agentName) || null;
+      const ghScope = ghByApiPath.get(r.apiPath);
+      const ghInfo = ghScope?.runners?.get(r.agentName) || null;
 
       return {
         name: r.name,
         agentName: r.agentName,
         repo: r.repo,
+        scopeKind: r.scopeKind,
         service,
         busy,
         worker: worker ? { pid: worker.pid, cpuPct: worker.cpuPct, rssBytes: worker.rssBytes } : null,

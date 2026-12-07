@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent PC Monitor</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css?v=2">
+  <link rel="stylesheet" href="/style.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +21,7 @@
     </div>
     <div class="topbar-right">
       <div id="runners-pill" class="pill pill-muted">Runners: —</div>
+      <div id="docker-pill" class="pill pill-muted">Docker: —</div>
       <div id="t3-pill" class="pill pill-muted">T3 Code: —</div>
       <div id="live-pill" class="pill pill-live"><span class="dot"></span><span id="live-text">Connecting</span></div>
     </div>
@@ -206,6 +207,29 @@
           <span class="section-label">Top T3 &amp; Cache Directories</span>
           <div id="dir-breakdown" class="breakdown-list"></div>
         </div>
+
+        <div class="section-divider">
+          <div class="card-head">
+            <span class="section-label">Docker (<span id="docker-containers-summary">—</span>)</span>
+            <span id="docker-df-meta" class="subline"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th class="num">Total</th>
+                  <th class="num">Active</th>
+                  <th class="num">Size</th>
+                  <th class="num">Reclaimable</th>
+                </tr>
+              </thead>
+              <tbody id="docker-df-body">
+                <tr><td colspan="5" class="empty">Checking Docker…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </article>
     </section>
 
@@ -251,6 +275,6 @@
     </section>
   </main>
 
-  <script type="module" src="/app.js?v=2"></script>
+  <script type="module" src="/app.js?v=3"></script>
 </body>
 </html>

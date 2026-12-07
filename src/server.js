@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectDocker } from './collectors/docker.js';
 import { collectHardware } from './collectors/hardware.js';
 import { collectProcesses } from './collectors/processes.js';
 import { collectRunners } from './collectors/runners.js';
@@ -31,11 +32,12 @@ function extractCpuTemp(sensors) {
 }
 
 async function sampleOnce() {
-  const [system, hardware, t3, runners, processes, storage] = await Promise.all([
+  const [system, hardware, t3, runners, docker, processes, storage] = await Promise.all([
     collectSystem(),
     collectHardware(),
     collectT3(),
     collectRunners(),
+    collectDocker(),
     collectProcesses(15),
     collectStorage(),
   ]);
@@ -50,6 +52,7 @@ async function sampleOnce() {
     hardware,
     t3,
     runners,
+    docker,
     processes,
     storage,
   };
@@ -150,6 +153,11 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/runners') {
     if (!latestSnapshot) await sampleOnce();
     return sendJson(res, 200, latestSnapshot.runners);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/docker') {
+    if (!latestSnapshot) await sampleOnce();
+    return sendJson(res, 200, latestSnapshot.docker);
   }
 
   if (req.method === 'GET' && pathname === '/api/stream') {

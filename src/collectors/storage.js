@@ -82,6 +82,7 @@ export async function refreshStorageBreakdown() {
     const targets = [
       { key: 't3-worktrees', label: 'T3 Worktrees', path: path.join(HOME, '.t3', 'worktrees'), category: 't3' },
       { key: 'gh-runners', label: 'GitHub Runners (~/actions-runner)', path: path.join(HOME, 'actions-runner'), category: 'runner' },
+      { key: 'android-sdk', label: 'Android SDK (~/Android/Sdk)', path: path.join(HOME, 'Android', 'Sdk'), category: 'sdk' },
       { key: 't3-userdata', label: 'T3 Userdata & Logs', path: path.join(HOME, '.t3', 'userdata'), category: 't3' },
       { key: 't3-tmp', label: 'T3 Temp (/var/tmp/t3-tmp)', path: '/var/tmp/t3-tmp', category: 'cache' },
       { key: 'dev', label: 'Dev Repos (~/dev)', path: path.join(HOME, 'dev'), category: 'code' },

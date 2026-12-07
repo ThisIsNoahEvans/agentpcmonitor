@@ -187,7 +187,7 @@ function renderRunners(runnersData) {
         <tr>
           <td>
             <strong>${escapeHtml(r.name)}</strong>
-            <span class="job-sub mono">${escapeHtml(r.repo || r.agentName)}</span>
+            <span class="job-sub mono">${escapeHtml(r.scopeKind === 'org' ? `org: ${r.repo}` : (r.repo || r.agentName))}</span>
           </td>
           <td>${svcTag}${restartNote}</td>
           <td>${busyTag}${ghNote}</td>
@@ -199,9 +199,48 @@ function renderRunners(runnersData) {
     .join('');
 }
 
+function renderDocker(docker) {
+  const pill = $('docker-pill');
+  const summary = $('docker-containers-summary');
+  const dfMeta = $('docker-df-meta');
+  const dfBody = $('docker-df-body');
+
+  if (!docker || !docker.available) {
+    pill.textContent = 'Docker: unavailable';
+    pill.className = 'pill pill-muted';
+    summary.textContent = 'daemon unavailable';
+    dfMeta.textContent = '';
+    dfBody.innerHTML = '<tr><td colspan="5" class="empty">Docker daemon not reachable</td></tr>';
+    return;
+  }
+
+  pill.textContent = `Docker: ${docker.running} / ${docker.total}`;
+  pill.className = `pill ${docker.running > 0 ? 'pill-ok' : 'pill-muted'}`;
+  summary.textContent = `${docker.running} running · ${docker.total} total`;
+  dfMeta.textContent = docker.dfUpdatedAt ? `updated ${new Date(docker.dfUpdatedAt).toLocaleTimeString()}` : '';
+
+  if (!docker.df || !docker.df.length) {
+    dfBody.innerHTML = '<tr><td colspan="5" class="empty">Loading docker system df…</td></tr>';
+    return;
+  }
+
+  dfBody.innerHTML = docker.df
+    .map(
+      (row) => `
+      <tr>
+        <td><strong>${escapeHtml(row.type)}</strong></td>
+        <td class="num">${row.totalCount}</td>
+        <td class="num">${row.active}</td>
+        <td class="num">${escapeHtml(row.size)}</td>
+        <td class="num">${escapeHtml(row.reclaimable)}</td>
+      </tr>`
+    )
+    .join('');
+}
+
 function renderSnapshot(snap) {
   latestSnapshot = snap;
-  const { system, hardware, t3, runners, processes, storage } = snap;
+  const { system, hardware, t3, runners, docker, processes, storage } = snap;
 
   // Header
   $('host-badge').textContent = system.host.hostname;
@@ -278,8 +317,9 @@ function renderSnapshot(snap) {
   $('tmp-usage').textContent = tmpFs ? `/tmp ${fmtBytes(tmpFs.usedBytes)} / ${fmtBytes(tmpFs.totalBytes)}` : '/tmp —';
   $('proc-count').textContent = `${processes.totalCount} procs`;
 
-  // GitHub Runners
+  // GitHub Runners & Docker
   renderRunners(runners);
+  renderDocker(docker);
 
   // T3 Code
   $('t3-service-meta').textContent = `PID ${t3.service.mainPid || '—'} · ${fmtBytes(t3.service.memoryBytes)} RAM · ${t3.service.tasks} tasks · ${t3.service.cpuTimeSec}s CPU`;
