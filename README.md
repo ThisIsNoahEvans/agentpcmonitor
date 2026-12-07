@@ -69,9 +69,12 @@ Each device picks its own categories:
 | Docker | A container is unhealthy or crash-looping, or the daemon stops responding |
 | Daily digest (off by default) | Once a day: runs finished/failed, agent questions, limit, runner and other alerts from the last 24h, and root disk change. Skipped when nothing happened; a missed run is sent once on next start |
 
-Most readings must persist before they fire, and each fires once until it recovers. More than four at once arrive as one summary. Thresholds are in `src/notify/rules.js`. `APM_MIN_RUN_SEC` changes the 2-minute run threshold; the agent health thresholds are the `APM_STUCK_MIN` and `APM_RUNAWAY_*` variables in `.env.example`. Devices subscribed before this category existed must tick it in their settings.
+Most readings must persist before they fire, and each fires once until it recovers. More than four at once arrive as one summary. Default thresholds are in `src/notify/rules.js`; the numeric ones (memory, swap, CPU, temperatures, disks) can be edited under **Alerts → Alert thresholds**, take effect immediately, and are stored in `thresholds.json` in the data directory (with a reset to defaults). `APM_MIN_RUN_SEC` changes the 2-minute run threshold; the agent health thresholds are the `APM_STUCK_MIN` and `APM_RUNAWAY_*` variables in `.env.example`. Devices subscribed before this category existed must tick it in their settings.
 
 The digest time is `APM_DIGEST_TIME` (`HH:MM`, default `08:00`, `off` disables) in `APM_DIGEST_TZ` (default: this PC's zone). **Send test digest** in the Alerts sheet previews it.
+
+Per device, the Alerts sheet also offers **Snooze** (1 hour, 4 hours or until 08:00 tomorrow, per category or for everything) and **Quiet hours** (start, end, and your time zone; critical alerts can still come through). Held-back alerts are not lost: they stay in the **History** list, marked "Not sent", which can be searched and filtered by category and time (the last 100 are kept).
+
 
 Notifications are sent from this PC, so none can arrive while it is off or has no internet. Keys, subscriptions and alert history are in `~/.local/share/agentpcmonitor/` (`APM_DATA_DIR`).
 

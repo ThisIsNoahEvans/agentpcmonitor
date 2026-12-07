@@ -305,3 +305,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .badge-health { padding: 2px 8px; border-radius: 99px; background: rgba(239, 68, 68, 0.18); color: #f87171; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
 .health-row { padding: 8px 14px; font-size: 0.85rem; color: var(--muted); }
+.snooze-row, .history-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.snooze-row select, .history-filters select, .history-filters input, .form-grid input[type=number], .form-grid input[type=time] {
+  background: var(--card-2); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: inherit; min-width: 0;
+}
+.history-filters input { flex: 1 1 100%; }
+.history-filters select { flex: 1 1 120px; }
+.form-grid { display: flex; flex-direction: column; gap: 10px; }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 0.9rem; }
+.field input[type=number] { width: 5.5rem; }
+.field .pair { display: flex; gap: 6px; align-items: center; }
+#thresholds-box summary { cursor: pointer; color: var(--muted); font-size: 0.95rem; padding: 6px 0; }
+#thresholds-box .btns { margin-top: 10px; }
+.alert.suppressed { opacity: 0.65; }
+.alert .tag { font-size: 0.75rem; color: var(--muted); margin-left: 6px; }
