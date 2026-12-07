@@ -1,0 +1,334 @@
+const $ = (id) => document.getElementById(id);
+
+let historyPoints = [];
+let latestSnapshot = null;
+let procMode = 'cpu';
+
+function fmtBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
+}
+
+function fmtRate(bps) {
+  if (!Number.isFinite(bps) || bps < 1024) return `${Math.round(bps || 0)} B/s`;
+  return `${fmtBytes(bps)}/s`;
+}
+
+function fmtUptime(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+function barColorClass(pct) {
+  if (pct >= 85) return 'bar-red';
+  if (pct >= 70) return 'bar-amber';
+  return 'bar-cyan';
+}
+
+function renderSparkline(svgEl, values, color, maxVal = 100) {
+  const w = 240;
+  const h = 54;
+  if (!values.length) {
+    svgEl.innerHTML = '';
+    return;
+  }
+  const n = values.length;
+  const pts = values.map((v, i) => {
+    const x = n === 1 ? w : (i / (n - 1)) * w;
+    const clamped = Math.max(0, Math.min(maxVal, v || 0));
+    const y = h - 3 - (clamped / maxVal) * (h - 6);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = pts.join(' ');
+  const area = `0,${h} ${line} ${w},${h}`;
+  svgEl.innerHTML = `
+    <polygon points="${area}" fill="${color}" fill-opacity="0.16" />
+    <polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />
+  `;
+}
+
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderProcesses() {
+  if (!latestSnapshot) return;
+  const list = procMode === 'cpu' ? latestSnapshot.processes.topCpu : latestSnapshot.processes.topMem;
+  const body = $('procs-body');
+  if (!list || !list.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">No process data</td></tr>';
+    return;
+  }
+  body.innerHTML = list
+    .map(
+      (p) => `
+      <tr>
+        <td class="num">${p.pid}</td>
+        <td>
+          <strong>${escapeHtml(p.comm)}</strong>
+          <span class="proc-cmd" title="${escapeHtml(p.cmd)}">${escapeHtml(p.cmd)}</span>
+        </td>
+        <td>${escapeHtml(p.user)}</td>
+        <td class="num">${p.cpuPct.toFixed(1)}%</td>
+        <td class="num">${fmtBytes(p.rssBytes)}</td>
+      </tr>`
+    )
+    .join('');
+}
+
+function renderSnapshot(snap) {
+  latestSnapshot = snap;
+  const { system, hardware, t3, processes, storage } = snap;
+
+  // Header
+  $('host-badge').textContent = system.host.hostname;
+  const ipStr = system.host.ips.map((i) => i.address).join(', ') || 'localhost';
+  $('host-sub').textContent = `${ipStr} · ${system.host.platform} · up ${fmtUptime(system.host.uptimeSec)}`;
+
+  const t3Pill = $('t3-pill');
+  t3Pill.textContent = `T3 Code: ${t3.service.active ? 'Active' : t3.service.state} · ${t3.agents.length} agent${t3.agents.length === 1 ? '' : 's'}`;
+  t3Pill.className = `pill ${t3.service.active ? 'pill-ok' : 'pill-warn'}`;
+
+  // CPU
+  $('cpu-pct').textContent = `${system.cpu.usagePct.toFixed(1)}%`;
+  $('cpu-freq').textContent = `${system.cpu.avgMhz} MHz`;
+  $('cpu-model').textContent = system.cpu.model;
+  $('cpu-load').textContent = `load ${system.cpu.loadAvg.join(' / ')}`;
+  const cpuTemp = hardware.sensors.find((s) => s.chip === 'CPU' && s.label === 'Tctl') || hardware.sensors.find((s) => s.chip === 'CPU');
+  $('cpu-temp').textContent = cpuTemp ? `${cpuTemp.tempC}°C` : '—';
+  renderSparkline($('chart-cpu'), historyPoints.map((p) => p.cpuPct), '#38bdf8');
+
+  // Memory
+  const mem = system.memory;
+  $('mem-pct').textContent = `${mem.usedPct.toFixed(1)}%`;
+  $('mem-ratio').textContent = `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`;
+  $('mem-avail').textContent = `${fmtBytes(mem.available)} avail`;
+  $('mem-cache').textContent = `cache ${fmtBytes(mem.cached + mem.buffers)}`;
+  $('mem-shared').textContent = `tmpfs ${fmtBytes(mem.shared)}`;
+  $('swap-bar').style.width = `${Math.min(100, mem.swapPct).toFixed(1)}%`;
+  $('swap-text').textContent = `${fmtBytes(mem.swapUsed)} / ${fmtBytes(mem.swapTotal)}`;
+  renderSparkline($('chart-mem'), historyPoints.map((p) => p.memPct), '#34d399');
+
+  // GPU
+  const gpu = hardware.gpu;
+  if (gpu && gpu.available) {
+    $('gpu-pct').textContent = `${gpu.utilPct ?? 0}%`;
+    $('gpu-temp').textContent = gpu.tempC != null ? `${gpu.tempC}°C` : '—';
+    $('gpu-power').textContent = gpu.powerDrawW != null ? `${Math.round(gpu.powerDrawW)} / ${Math.round(gpu.powerLimitW || 0)} W` : '—';
+    const vramPct = gpu.memTotalMB > 0 ? (gpu.memUsedMB / gpu.memTotalMB) * 100 : 0;
+    $('vram-bar').style.width = `${Math.min(100, vramPct).toFixed(1)}%`;
+    $('vram-text').textContent = `${gpu.memUsedMB} / ${gpu.memTotalMB} MiB`;
+    $('gpu-name').textContent = gpu.name;
+    $('gpu-state').textContent = `${gpu.pstate} · fan ${gpu.fanPct ?? 0}%`;
+    renderSparkline($('chart-gpu'), historyPoints.map((p) => p.gpuPct), '#a78bfa');
+  } else {
+    $('gpu-pct').textContent = 'N/A';
+    $('gpu-name').textContent = 'No NVIDIA GPU detected';
+  }
+
+  // Root SSD & I/O
+  const rootFs = storage.filesystems.find((f) => f.mount === '/');
+  const tmpFs = storage.filesystems.find((f) => f.mount === '/tmp');
+  if (rootFs) {
+    $('disk-pct').textContent = `${rootFs.usedPct.toFixed(1)}%`;
+    $('disk-ratio').textContent = `${fmtBytes(rootFs.usedBytes)} / ${fmtBytes(rootFs.totalBytes)}`;
+    $('disk-avail').textContent = `${fmtBytes(rootFs.availBytes)} free`;
+    const bar = $('disk-bar');
+    bar.style.width = `${Math.min(100, rootFs.usedPct)}%`;
+    bar.className = `bar-fill ${barColorClass(rootFs.usedPct)}`;
+  }
+  $('net-io').textContent = `${fmtRate(system.network.rxBytesPerSec)} / ${fmtRate(system.network.txBytesPerSec)}`;
+  $('disk-io').textContent = `${fmtRate(system.diskIo.readBytesPerSec)} / ${fmtRate(system.diskIo.writeBytesPerSec)}`;
+  $('tmp-usage').textContent = tmpFs ? `/tmp ${fmtBytes(tmpFs.usedBytes)} / ${fmtBytes(tmpFs.totalBytes)}` : '/tmp —';
+  $('proc-count').textContent = `${processes.totalCount} procs`;
+
+  // T3 Code
+  $('t3-service-meta').textContent = `PID ${t3.service.mainPid || '—'} · ${fmtBytes(t3.service.memoryBytes)} RAM · ${t3.service.tasks} tasks · ${t3.service.cpuTimeSec}s CPU`;
+  $('agent-count-badge').textContent = `${t3.agents.length} running`;
+  const agentsBody = $('agents-body');
+  if (!t3.agents.length) {
+    agentsBody.innerHTML = '<tr><td colspan="5" class="empty">No active agent processes right now</td></tr>';
+  } else {
+    agentsBody.innerHTML = t3.agents
+      .map(
+        (a) => `
+        <tr>
+          <td><span class="provider-tag provider-${escapeHtml(a.provider)}">${escapeHtml(a.provider)}</span></td>
+          <td class="mono">${escapeHtml(a.model || '—')}</td>
+          <td class="mono">${escapeHtml(a.workspace)}</td>
+          <td class="num">${a.cpuPct.toFixed(1)}%</td>
+          <td class="num">${fmtBytes(a.rssBytes)}</td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  $('wt-total').textContent = String(t3.worktrees.total);
+  $('wt-chips').innerHTML = t3.worktrees.byProject.length
+    ? t3.worktrees.byProject
+        .map((w) => `<span class="chip">${escapeHtml(w.project)}<strong>${w.count}</strong></span>`)
+        .join('')
+    : '<span class="subline">No active worktrees</span>';
+
+  // Storage filesystems & breakdown
+  $('storage-scan-meta').textContent = storage.scanning
+    ? 'Scanning directory sizes…'
+    : storage.breakdownUpdatedAt
+      ? `Last scanned ${new Date(storage.breakdownUpdatedAt).toLocaleTimeString()}`
+      : 'Waiting for first scan…';
+
+  $('fs-list').innerHTML = storage.filesystems
+    .map(
+      (f) => `
+      <div class="fs-row">
+        <div class="row-head">
+          <span><strong>${escapeHtml(f.mount)}</strong> <span class="row-path">${escapeHtml(f.filesystem)} (${escapeHtml(f.type)})</span></span>
+          <span class="mono">${fmtBytes(f.usedBytes)} / ${fmtBytes(f.totalBytes)} (${f.usedPct}%)</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill ${barColorClass(f.usedPct)}" style="width:${Math.min(100, f.usedPct)}%"></div></div>
+      </div>`
+    )
+    .join('');
+
+  const maxDirBytes = Math.max(1, ...(storage.breakdown || []).map((d) => d.bytes));
+  $('dir-breakdown').innerHTML = (storage.breakdown || []).length
+    ? storage.breakdown
+        .map((d) => {
+          const pct = Math.max(2, (d.bytes / maxDirBytes) * 100);
+          return `
+          <div class="dir-row">
+            <div class="row-head">
+              <span>${escapeHtml(d.label)}</span>
+              <span class="mono">${fmtBytes(d.bytes)}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${d.category === 'cache' ? 'bar-amber' : 'bar-purple'}" style="width:${pct.toFixed(1)}%"></div></div>
+          </div>`;
+        })
+        .join('')
+    : '<span class="subline">Calculating directory sizes…</span>';
+
+  // Per-core CPU
+  $('cores-summary').textContent = `${system.cpu.cores} threads`;
+  $('cores-grid').innerHTML = system.cpu.perCorePct
+    .map(
+      (pct, idx) => `
+      <div class="core-cell">
+        <div class="core-top"><span>C${idx}</span><span>${Math.round(pct)}%</span></div>
+        <div class="bar-track"><div class="bar-fill ${barColorClass(pct)}" style="width:${Math.min(100, pct)}%"></div></div>
+      </div>`
+    )
+    .join('');
+
+  // Sensors
+  $('sensors-grid').innerHTML = hardware.sensors.length
+    ? hardware.sensors
+        .map(
+          (s) => `
+          <div class="sensor-pill">
+            <span class="sensor-name">${escapeHtml(s.chip)} · ${escapeHtml(s.label)}</span>
+            <span class="sensor-val">${s.tempC}°C</span>
+          </div>`
+        )
+        .join('')
+    : '<span class="subline">No lm-sensors data available</span>';
+
+  renderProcesses();
+}
+
+// Process sort tabs
+$('tab-cpu').addEventListener('click', () => {
+  procMode = 'cpu';
+  $('tab-cpu').classList.add('active');
+  $('tab-mem').classList.remove('active');
+  renderProcesses();
+});
+
+$('tab-mem').addEventListener('click', () => {
+  procMode = 'mem';
+  $('tab-mem').classList.add('active');
+  $('tab-cpu').classList.remove('active');
+  renderProcesses();
+});
+
+// Storage actions
+async function triggerCleanup(dry) {
+  const banner = $('cleanup-banner');
+  const btns = [$('btn-dry-cleanup'), $('btn-run-cleanup')];
+  btns.forEach((b) => (b.disabled = true));
+  banner.className = 'banner';
+  banner.textContent = dry ? 'Checking reclaimable caches…' : 'Running safe storage cleanup…';
+
+  try {
+    const res = await fetch(`/api/storage/cleanup${dry ? '?dry=1' : ''}`, { method: 'POST' });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Cleanup failed');
+    const r = data.result;
+    banner.textContent = r.dryRun
+      ? `Dry run: ${r.actionCount} safe targets would free ${r.freedMB} MB.`
+      : `Cleanup complete: freed ${r.freedMB} MB across ${r.actionCount} safe targets.`;
+  } catch (err) {
+    banner.className = 'banner error';
+    banner.textContent = `Error: ${err.message}`;
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+  }
+}
+
+$('btn-dry-cleanup').addEventListener('click', () => triggerCleanup(true));
+$('btn-run-cleanup').addEventListener('click', () => triggerCleanup(false));
+$('btn-refresh-storage').addEventListener('click', async () => {
+  const btn = $('btn-refresh-storage');
+  btn.disabled = true;
+  try {
+    await fetch('/api/storage/refresh', { method: 'POST' });
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// SSE Connection
+function connect() {
+  const es = new EventSource('/api/stream');
+  const livePill = $('live-pill');
+  const liveText = $('live-text');
+
+  es.addEventListener('open', () => {
+    livePill.classList.remove('offline');
+    liveText.textContent = 'LIVE · 2s';
+  });
+
+  es.addEventListener('init', (ev) => {
+    const { snapshot, history } = JSON.parse(ev.data);
+    historyPoints = history || [];
+    renderSnapshot(snapshot);
+  });
+
+  es.addEventListener('tick', (ev) => {
+    const { snapshot, point } = JSON.parse(ev.data);
+    historyPoints.push(point);
+    if (historyPoints.length > 90) historyPoints.shift();
+    renderSnapshot(snapshot);
+  });
+
+  es.addEventListener('error', () => {
+    livePill.classList.add('offline');
+    liveText.textContent = 'Reconnecting…';
+  });
+}
+
+connect();

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent PC Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img src="/icon.svg" alt="" class="brand-icon">
+      <div>
+        <div class="brand-row">
+          <h1>Agent PC Monitor</h1>
+          <span id="host-badge" class="pill pill-muted">—</span>
+        </div>
+        <div id="host-sub" class="subline">Connecting to telemetry stream…</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div id="t3-pill" class="pill pill-muted">T3 Code: —</div>
+      <div id="live-pill" class="pill pill-live"><span class="dot"></span><span id="live-text">Connecting</span></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Top KPI Row -->
+    <section class="kpi-grid">
+      <article class="card kpi-card">
+        <div class="card-head">
+          <span class="card-title">CPU</span>
+          <span id="cpu-temp" class="badge">—</span>
+        </div>
+        <div class="kpi-main">
+          <span id="cpu-pct" class="kpi-value">—%</span>
+          <span id="cpu-freq" class="kpi-unit">— MHz</span>
+        </div>
+        <div class="chart-wrap"><svg id="chart-cpu" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="kpi-foot">
+          <span id="cpu-model" class="truncate">—</span>
+          <span id="cpu-load" class="mono">load —</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="card-head">
+          <span class="card-title">Memory &amp; Swap</span>
+          <span id="mem-avail" class="badge">— free</span>
+        </div>
+        <div class="kpi-main">
+          <span id="mem-pct" class="kpi-value">—%</span>
+          <span id="mem-ratio" class="kpi-unit">— / —</span>
+        </div>
+        <div class="chart-wrap"><svg id="chart-mem" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="mini-bar-row">
+          <span class="mini-label">Swap</span>
+          <div class="bar-track"><div id="swap-bar" class="bar-fill bar-amber" style="width:0%"></div></div>
+          <span id="swap-text" class="mono mini-val">—</span>
+        </div>
+        <div class="kpi-foot">
+          <span id="mem-cache" class="mono">cache —</span>
+          <span id="mem-shared" class="mono">tmpfs —</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="card-head">
+          <span class="card-title">GPU</span>
+          <span id="gpu-temp" class="badge">—</span>
+        </div>
+        <div class="kpi-main">
+          <span id="gpu-pct" class="kpi-value">—%</span>
+          <span id="gpu-power" class="kpi-unit">— W</span>
+        </div>
+        <div class="chart-wrap"><svg id="chart-gpu" class="sparkline" viewBox="0 0 240 54" preserveAspectRatio="none"></svg></div>
+        <div class="mini-bar-row">
+          <span class="mini-label">VRAM</span>
+          <div class="bar-track"><div id="vram-bar" class="bar-fill bar-purple" style="width:0%"></div></div>
+          <span id="vram-text" class="mono mini-val">—</span>
+        </div>
+        <div class="kpi-foot">
+          <span id="gpu-name" class="truncate">—</span>
+          <span id="gpu-state" class="mono">—</span>
+        </div>
+      </article>
+
+      <article class="card kpi-card">
+        <div class="card-head">
+          <span class="card-title">Root SSD &amp; I/O</span>
+          <span id="disk-avail" class="badge">— avail</span>
+        </div>
+        <div class="kpi-main">
+          <span id="disk-pct" class="kpi-value">—%</span>
+          <span id="disk-ratio" class="kpi-unit">— / —</span>
+        </div>
+        <div class="bar-track bar-lg"><div id="disk-bar" class="bar-fill bar-cyan" style="width:0%"></div></div>
+        <div class="io-grid">
+          <div class="io-item">
+            <span class="io-label">Net ↓ / ↑</span>
+            <span id="net-io" class="mono">— / —</span>
+          </div>
+          <div class="io-item">
+            <span class="io-label">Disk R / W</span>
+            <span id="disk-io" class="mono">— / —</span>
+          </div>
+        </div>
+        <div class="kpi-foot">
+          <span id="tmp-usage" class="mono">/tmp —</span>
+          <span id="proc-count" class="mono">— procs</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- T3 Code + Storage -->
+    <section class="two-col">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>T3 Code &amp; Active Agents</h2>
+            <div id="t3-service-meta" class="subline">Checking t3code.service…</div>
+          </div>
+          <span id="agent-count-badge" class="badge">0 agents</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>Model</th>
+                <th>Workspace</th>
+                <th class="num">CPU</th>
+                <th class="num">RAM</th>
+              </tr>
+            </thead>
+            <tbody id="agents-body">
+              <tr><td colspan="5" class="empty">No active agent processes detected</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="section-divider">
+          <span class="section-label">Worktrees (<span id="wt-total">0</span>)</span>
+          <div id="wt-chips" class="chip-list"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Storage &amp; Hygiene</h2>
+            <div id="storage-scan-meta" class="subline">Scanning directories…</div>
+          </div>
+          <div class="btn-group">
+            <button id="btn-refresh-storage" class="btn btn-ghost" type="button">Rescan</button>
+            <button id="btn-dry-cleanup" class="btn btn-ghost" type="button">Dry Run</button>
+            <button id="btn-run-cleanup" class="btn btn-primary" type="button">Safe Cleanup</button>
+          </div>
+        </div>
+
+        <div id="cleanup-banner" class="banner hidden"></div>
+
+        <div id="fs-list" class="fs-list"></div>
+
+        <div class="section-divider">
+          <span class="section-label">Top T3 &amp; Cache Directories</span>
+          <div id="dir-breakdown" class="breakdown-list"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Cores/Sensors + Top Processes -->
+    <section class="two-col">
+      <article class="card">
+        <div class="card-head">
+          <h2>CPU Threads &amp; Thermals</h2>
+          <span id="cores-summary" class="badge">— threads</span>
+        </div>
+        <div id="cores-grid" class="cores-grid"></div>
+        <div class="section-divider">
+          <span class="section-label">Hardware Sensors</span>
+          <div id="sensors-grid" class="sensors-grid"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Top Processes</h2>
+          <div class="segmented" role="tablist">
+            <button id="tab-cpu" class="seg-btn active" type="button">By CPU</button>
+            <button id="tab-mem" class="seg-btn" type="button">By RAM</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="num">PID</th>
+                <th>Process</th>
+                <th>User</th>
+                <th class="num">CPU%</th>
+                <th class="num">RAM</th>
+              </tr>
+            </thead>
+            <tbody id="procs-body">
+              <tr><td colspan="5" class="empty">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
