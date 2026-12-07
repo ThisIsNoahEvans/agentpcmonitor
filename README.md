@@ -80,6 +80,18 @@ Also in `systemd/`:
 - `agentpcmonitor.service` — keeps the dashboard running on port `3780`
 - `t3-storage-hygiene.timer` / `.service` — runs `scripts/storage-hygiene.py` every 6 hours to clean orphaned `/var/tmp/t3-tmp/claude-1000/*` worktree temp directories, stale `node-compile-cache` files, inactive build/package caches, idle GitHub Actions runner `_work/<repo>/` checkouts, `_work/_temp`, old `_diag/` logs (>14d), superseded `_dl/*.tar.gz` archives, and (only when no runner is busy) `docker builder prune -f --filter until=72h` + `docker image prune -f`. Never touches busy runners, runner config/credentials, Docker volumes, `~/Android/Sdk`, or `~/.local/share/jdk`.
 
+## Drive health (optional)
+
+The Storage card shows NVMe/SATA wear, spare capacity, errors and write rate when [`smartctl`](https://www.smartmontools.org/) can read the drives. It is polled hourly (`APM_SMART_INTERVAL_MIN`). Without it the card shows a setup hint; nothing breaks.
+
+1. Install `smartmontools` (`sudo apt install smartmontools`).
+2. smartctl needs root for raw device access. Pick one:
+   - A sudoers rule such as `youruser ALL=(root) NOPASSWD: /usr/sbin/smartctl`, then set `APM_SMARTCTL_SUDO=1` (the monitor runs `sudo -n smartctl`).
+   - Or `sudo setcap cap_sys_rawio,cap_sys_admin+ep /usr/sbin/smartctl` (weigh the security trade-off first).
+3. Set `APM_SMARTCTL` if the binary is not on `PATH`.
+
+Alerts (Storage category): critical-warning flag, spare below threshold, SMART failure, wear above 80% and 90%, and new media or sector errors within a week. Each fires once and clears when the condition ends.
+
 ## Manual Storage Hygiene
 
 ```bash
