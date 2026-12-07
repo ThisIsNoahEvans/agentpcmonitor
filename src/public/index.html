@@ -133,13 +133,40 @@
         </div>
       </div>
       <div id="push-categories" class="cats"></div>
-      <h3>Recent</h3>
+      <div id="push-controls" class="hidden">
+        <h3>Snooze</h3>
+        <div class="snooze-row">
+          <select id="snooze-category" aria-label="Snooze category"></select>
+          <select id="snooze-for" aria-label="Snooze for"><option value="1h">1 hour</option><option value="4h">4 hours</option><option value="tomorrow">Until tomorrow</option></select>
+          <button id="btn-snooze" class="btn ghost">Snooze</button>
+        </div>
+        <div id="snooze-active" class="muted"></div>
+        <h3>Quiet hours</h3>
+        <form id="quiet-form" class="form-grid">
+          <label class="cat"><span><b>Quiet hours</b><small>Hold alerts for this device overnight</small></span><input type="checkbox" id="quiet-enabled"></label>
+          <label class="field">From <input type="time" id="quiet-start" value="22:00"></label>
+          <label class="field">To <input type="time" id="quiet-end" value="07:00"></label>
+          <label class="cat"><span><b>Critical alerts still notify</b></span><input type="checkbox" id="quiet-bypass" checked></label>
+          <button class="btn ghost" type="submit">Save quiet hours</button>
+        </form>
+      </div>
+      <details id="thresholds-box">
+        <summary>Alert thresholds</summary>
+        <form id="thresholds-form" class="form-grid"></form>
+        <div class="btns"><button id="btn-thr-save" class="btn ghost" type="button">Save</button><button id="btn-thr-reset" class="btn ghost" type="button">Reset to defaults</button></div>
+      </details>
+      <h3>History</h3>
+      <div class="history-filters">
+        <input id="alerts-search" type="search" placeholder="Search alerts" aria-label="Search alerts">
+        <select id="alerts-cat" aria-label="Category"></select>
+        <select id="alerts-time" aria-label="Time"><option value="0">Any time</option><option value="3600000">Last hour</option><option value="86400000">Last 24 hours</option><option value="604800000">Last 7 days</option></select>
+      </div>
       <div id="alerts-list" class="alerts-list"></div>
     </div>
   </dialog>
 
   <script type="module" src="/app.js?v=10"></script>
-  <script type="module" src="/alerts.js?v=10"></script>
+  <script type="module" src="/alerts.js?v=11"></script>
   <script type="module" src="/worktrees.js?v=1"></script>
   <script type="module" src="/timeline.js?v=1"></script>
   <script type="module" src="/history.js?v=1"></script>

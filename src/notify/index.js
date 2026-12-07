@@ -2,10 +2,12 @@
 // handles the push API.
 import fs from 'node:fs/promises';
 import { closeAgentEventsDb, collectAgentEvents } from '../collectors/agentEvents.js';
+import { cleanQuietHours, isValidTimeZone, planDelivery, snoozeUntil, suppressionReason } from './delivery.js';
 import { createEngine } from './engine.js';
 import { buildDigest, dueRun, parseTime, validTimeZone } from './digest.js';
 import { CATEGORIES } from './rules.js';
 import { readJson, writeJson } from './store.js';
+import { getThresholdOverrides, setThresholdOverrides, THRESHOLDS, validateThresholds } from './thresholds.js';
 import { generateVapidKeys, isValidSubscription, sendPush } from './webpush.js';
 
 const AGENT_POLL_MS = 10_000;
@@ -23,6 +25,7 @@ export async function createNotifier({ onAlerts } = {}) {
     await writeJson('vapid.json', vapid);
   }
   let devices = await readJson('subscriptions.json', []);
+  try { setThresholdOverrides(validateThresholds(await readJson('thresholds.json', {}))); } catch (err) { console.error(`[thresholds] ignoring saved values: ${err.message}`); }
   const history = await readJson('alerts.json', []);
   const engine = createEngine(await readJson('alert-state.json', null));
   const bootId = await fs.readFile('/proc/sys/kernel/random/boot_id', 'utf8').then((s) => s.trim()).catch(() => null);
@@ -61,9 +64,9 @@ export async function createNotifier({ onAlerts } = {}) {
     }
   }
 
-  async function dispatch(alerts) {
-    await Promise.all(devices.map(async (device) => {
-      const wanted = alerts.filter((a) => device.categories.includes(a.category));
+  async function dispatch(perDevice) {
+    await Promise.all([...perDevice].map(async ([device, wanted]) => {
+      if (!wanted.length) return;
       // A burst becomes one summary rather than a wall of notifications.
       const messages = wanted.length > MAX_SEPARATE
         ? [{
@@ -92,7 +95,7 @@ export async function createNotifier({ onAlerts } = {}) {
     if (diskUsedBytes != null) digestState.diskUsedBytes = diskUsedBytes;
     await writeJson('digest-state.json', digestState);
     if (!message) return;
-    await Promise.all(devices.filter((d) => d.categories.includes('digest')).map((d) => deliver(d, message)));
+    await Promise.all(devices.filter((d) => d.categories.includes('digest') && !suppressionReason(d, { category: 'digest', urgent: false }, now)).map((d) => deliver(d, message)));
   }
 
   const digestTimer = setInterval(() => digestTick().catch((err) => console.error(`[digest] ${err.message}`)), DIGEST_CHECK_MS);
@@ -113,11 +116,13 @@ export async function createNotifier({ onAlerts } = {}) {
       const alerts = engine.evaluate(snapshot, agentEvents, { now, bootId });
       if (engine.takeDirty()) writeJson('alert-state.json', engine.state);
       if (!alerts.length) return;
-      history.unshift(...alerts);
+      // Alerts every interested device is snoozed for are kept, marked suppressed.
+      const { perDevice, recorded } = planDelivery(devices, alerts, now);
+      history.unshift(...recorded);
       history.length = Math.min(history.length, MAX_HISTORY);
       writeJson('alerts.json', history);
       onAlerts?.({ alerts: history, categories: CATEGORIES });
-      dispatch(alerts).catch((err) => console.error(`[push] ${err.message}`));
+      dispatch(perDevice).catch((err) => console.error(`[push] ${err.message}`));
     } finally {
       busy = false;
     }
@@ -126,9 +131,16 @@ export async function createNotifier({ onAlerts } = {}) {
   const findDevice = (endpoint) => devices.find((d) => d.subscription.endpoint === endpoint);
   const cleanCategories = (list) => (Array.isArray(list) ? CATEGORY_IDS.filter((id) => list.includes(id)) : DEFAULT_CATEGORY_IDS);
 
+  const thresholdsPayload = () => ({ thresholds: THRESHOLDS, overrides: getThresholdOverrides() });
+  const prefsOf = (d) => ({
+    categories: d.categories,
+    quietHours: d.quietHours || cleanQuietHours(null),
+    snoozes: Object.fromEntries(Object.entries(d.snoozes || {}).filter(([, until]) => until > Date.now())),
+  });
+
   // Returns [status, body], or null when the route is not ours.
   async function handle(method, pathname, body, origin) {
-    if (method === 'GET' && pathname === '/api/alerts') return [200, { alerts: history, categories: CATEGORIES }];
+    if (method === 'GET' && pathname === '/api/alerts') return [200, { alerts: history, categories: CATEGORIES, ...thresholdsPayload() }];
     if (method === 'GET' && pathname === '/api/push/key') return [200, { publicKey: vapid.publicKey }];
     if (method !== 'POST' || !pathname.startsWith('/api/push/')) return null;
 
@@ -140,11 +152,24 @@ export async function createNotifier({ onAlerts } = {}) {
         subscription: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
         // Omitted on the app's routine re-sync, which must not reset the choices.
         categories: body.categories ? cleanCategories(body.categories) : existing?.categories || DEFAULT_CATEGORY_IDS,
+        quietHours: existing?.quietHours,
+        snoozes: existing?.snoozes,
         origin: /^https:\/\/[^/]+$/.test(origin || '') ? origin : existing?.origin || null,
       };
       devices = [...devices.filter((d) => d !== existing), device].slice(-MAX_DEVICES);
       await saveDevices();
-      return [200, { ok: true, categories: device.categories }];
+      return [200, { ok: true, categories: device.categories, ...prefsOf(device) }];
+    }
+
+    if (pathname === '/api/push/thresholds') {
+      try {
+        const next = body?.reset ? {} : validateThresholds(body?.values);
+        setThresholdOverrides(next);
+        await writeJson('thresholds.json', next);
+        return [200, { ok: true, ...thresholdsPayload() }];
+      } catch (err) {
+        return [400, { ok: false, error: err.message }];
+      }
     }
 
     const device = findDevice(body?.endpoint);
@@ -153,6 +178,27 @@ export async function createNotifier({ onAlerts } = {}) {
       devices = devices.filter((d) => d !== device);
       await saveDevices();
       return [200, { ok: true }];
+    }
+    if (pathname === '/api/push/prefs') {
+      if (body.quietHours) {
+        try { device.quietHours = cleanQuietHours(body.quietHours); } catch (err) { return [400, { ok: false, error: err.message }]; }
+      }
+      await saveDevices();
+      return [200, { ok: true, ...prefsOf(device) }];
+    }
+    if (pathname === '/api/push/snooze') {
+      const target = body.category === 'all' || CATEGORY_IDS.includes(body.category) ? body.category : null;
+      if (!target) return [400, { ok: false, error: 'Unknown category' }];
+      const tz = isValidTimeZone(body.tz) ? body.tz : device.quietHours?.tz;
+      device.snoozes = { ...device.snoozes };
+      if (body.until === 'off') delete device.snoozes[target];
+      else {
+        const until = snoozeUntil(body.until, Date.now(), tz);
+        if (!until) return [400, { ok: false, error: 'Choose 1h, 4h or tomorrow' }];
+        device.snoozes[target] = until;
+      }
+      await saveDevices();
+      return [200, { ok: true, ...prefsOf(device) }];
     }
     if (pathname === '/api/push/test') {
       const result = await deliver(device, { title: 'Test notification', body: 'Agent PC Monitor can reach this device.', tag: 'test' });

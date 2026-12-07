@@ -3,6 +3,8 @@
 // Conditions are ongoing states: they fire once after holding for `holdSec`, and
 // not again until `clear` has been seen. Events happen once, identified by `id`.
 
+import { thresholdFor } from './thresholds.js';
+
 export const CATEGORIES = [
   { id: 'agent-input', label: 'Agent needs you', hint: 'Approvals and questions waiting in T3 Code' },
   { id: 'agent-health', label: 'Agent health', hint: 'Hung runs, runaway CPU or memory, process pile-ups' },
@@ -23,6 +25,7 @@ const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
 // Raise at or above `high`, clear below `low`. Unknown readings give no condition.
 function threshold(out, value, { high, low, ...rest }) {
   if (!Number.isFinite(value)) return;
+  ({ high, low } = thresholdFor(rest.key, { high, low })); // user overrides
   out.push({ ...rest, raise: value >= high, clear: value < low });
 }
 

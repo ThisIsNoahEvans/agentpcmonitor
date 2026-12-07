@@ -12,6 +12,10 @@ let categories = [];
 let alerts = [];
 let lastAlertsSig = '';
 let chosen = null;
+let prefs = null;
+let thresholds = [];
+let overrides = {};
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 let registration = null;
 let subscription = null;
 
@@ -32,19 +36,64 @@ function message(text, bad = false) {
   el.textContent = text;
 }
 
-function renderHistory() {
+const filters = { q: '', cat: '', span: 0 };
+
+function visibleAlerts() {
+  const q = filters.q.trim().toLowerCase();
+  const cutoff = filters.span ? Date.now() - filters.span : 0;
+  return alerts.filter((a) => (!filters.cat || a.category === filters.cat)
+    && a.at >= cutoff
+    && (!q || `${a.title} ${a.body}`.toLowerCase().includes(q)));
+}
+
+function renderHistory(force = false) {
   const unread = alerts.filter((a) => a.at > lastSeen()).length;
   $('alerts-badge').textContent = unread > 99 ? '99+' : String(unread);
   $('alerts-badge').classList.toggle('hidden', !unread || sheet.open);
-  const sig = alerts.length ? `${alerts.length}:${alerts[0].at}:${alerts[0].title}` : '0';
-  if (sig === lastAlertsSig) return;
+  const sig = `${alerts.length ? `${alerts.length}:${alerts[0].at}:${alerts[0].title}` : '0'}|${filters.q}|${filters.cat}|${filters.span}`;
+  if (sig === lastAlertsSig && !force) return;
   lastAlertsSig = sig;
-  $('alerts-list').innerHTML = alerts.length
-    ? alerts.map((a) => `<div class="alert ${a.urgent ? 'urgent' : ''}">
+  const shown = visibleAlerts();
+  $('alerts-list').innerHTML = shown.length
+    ? shown.map((a) => `<div class="alert ${a.urgent ? 'urgent' : ''} ${a.suppressed ? 'suppressed' : ''}">
         <div class="at-top"><b>${esc(a.title)}</b><time>${esc(new Date(a.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</time></div>
-        <div class="at-body">${esc(a.body)}</div>
+        <div class="at-body">${esc(a.body)}${a.suppressed ? `<span class="tag">Not sent: ${esc(a.suppressed)}</span>` : ''}</div>
       </div>`).join('')
-    : '<div class="empty">Nothing to report yet</div>';
+    : `<div class="empty">${alerts.length ? 'No alerts match' : 'Nothing to report yet'}</div>`;
+}
+
+function renderFilters() {
+  const opts = (first) => `<option value="">${first}</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
+  if ($('alerts-cat').options.length !== categories.length + 1) {
+    $('alerts-cat').innerHTML = opts('All categories');
+    $('alerts-cat').value = filters.cat;
+    $('snooze-category').innerHTML = `<option value="all">All categories</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
+  }
+}
+
+function renderControls() {
+  const on = Boolean(subscription) && Boolean(prefs);
+  $('push-controls').classList.toggle('hidden', !on);
+  if (!on) return;
+  const q = prefs.quietHours;
+  $('quiet-enabled').checked = q.enabled;
+  $('quiet-start').value = q.start;
+  $('quiet-end').value = q.end;
+  $('quiet-bypass').checked = q.bypassCritical;
+  const names = Object.fromEntries([['all', 'All categories'], ...categories.map((c) => [c.id, c.label])]);
+  const active = Object.entries(prefs.snoozes || {}).filter(([, until]) => until > Date.now());
+  $('snooze-active').innerHTML = active.length
+    ? active.map(([id, until]) => `<div class="cat"><span>${esc(names[id] || id)} snoozed until ${esc(new Date(until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="btn ghost" data-unsnooze="${esc(id)}">Cancel</button></div>`).join('')
+    : '';
+}
+
+function renderThresholds() {
+  $('thresholds-form').innerHTML = thresholds.map((t) => {
+    const v = overrides[t.id] || t;
+    return `<div class="field"><span>${esc(t.label)}</span><span class="pair">
+      <input type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="high" value="${v.high}" aria-label="${esc(t.label)} alert at">
+      <input type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="low" value="${v.low}" aria-label="${esc(t.label)} clears below">${esc(t.unit)}</span></div>`;
+  }).join('') + '<small class="muted">Alert at the first value, clear below the second.</small>';
 }
 
 function renderPush() {
@@ -67,6 +116,7 @@ function renderPush() {
     status.textContent = on ? 'Notifications are on for this device.' : 'Notifications are off for this device.';
   }
 
+  renderControls();
   $('push-categories').innerHTML = on
     ? categories.map((c) => `<label class="cat">
         <span><b>${esc(c.label)}</b><small>${esc(c.hint)}</small></span>
@@ -80,6 +130,7 @@ function renderPush() {
 async function sync(selected) {
   const data = await post('/api/push/subscribe', { subscription: subscription.toJSON(), categories: selected });
   chosen = data.categories;
+  prefs = { quietHours: data.quietHours, snoozes: data.snoozes };
 }
 
 const keyBytes = (b64u) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -106,7 +157,11 @@ async function refresh() {
   try {
     const data = await (await fetch('/api/alerts', { cache: 'no-store' })).json();
     ({ alerts, categories } = data);
+    thresholds = data.thresholds || thresholds;
+    overrides = data.overrides || {};
     if (sheet.open) markSeen();
+    renderFilters();
+    if (!sheet.open || !$('thresholds-box').open) renderThresholds();
     renderHistory();
   } catch {}
 }
@@ -119,6 +174,47 @@ function open() {
   renderPush();
   refresh().then(renderPush);
 }
+
+async function savePrefs(path, body) {
+  try {
+    const data = await post(path, { endpoint: subscription.endpoint, tz, ...body });
+    prefs = { quietHours: data.quietHours, snoozes: data.snoozes };
+    message('Saved.');
+  } catch (err) {
+    message(err.message, true);
+  }
+  renderControls();
+}
+
+$('btn-snooze').addEventListener('click', () => savePrefs('/api/push/snooze', { category: $('snooze-category').value, until: $('snooze-for').value }));
+$('snooze-active').addEventListener('click', (e) => {
+  const id = e.target.dataset?.unsnooze;
+  if (id) savePrefs('/api/push/snooze', { category: id, until: 'off' });
+});
+$('quiet-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  savePrefs('/api/push/prefs', { quietHours: { enabled: $('quiet-enabled').checked, start: $('quiet-start').value, end: $('quiet-end').value, tz, bypassCritical: $('quiet-bypass').checked } });
+});
+async function saveThresholds(body) {
+  try {
+    const data = await post('/api/push/thresholds', body);
+    thresholds = data.thresholds;
+    overrides = data.overrides;
+    renderThresholds();
+    message('Thresholds saved. They apply immediately.');
+  } catch (err) {
+    message(err.message, true);
+  }
+}
+$('btn-thr-save').addEventListener('click', () => {
+  const values = {};
+  for (const i of document.querySelectorAll('#thresholds-form input')) (values[i.dataset.thr] ||= {})[i.dataset.k] = i.value;
+  saveThresholds({ values });
+});
+$('btn-thr-reset').addEventListener('click', () => saveThresholds({ reset: true }));
+$('alerts-search').addEventListener('input', (e) => { filters.q = e.target.value; renderHistory(); });
+$('alerts-cat').addEventListener('change', (e) => { filters.cat = e.target.value; renderHistory(); });
+$('alerts-time').addEventListener('change', (e) => { filters.span = Number(e.target.value); renderHistory(); });
 
 $('btn-alerts').addEventListener('click', open);
 $('btn-alerts-close').addEventListener('click', () => sheet.close());
