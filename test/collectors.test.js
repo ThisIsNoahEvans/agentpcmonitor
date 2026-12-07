@@ -41,7 +41,7 @@ test('parseSystemctlBatch parses multiple units in one output', () => {
     'TasksCurrent=42',
     'CPUUsageNSec=12500000000',
     '',
-    'Id=gh-runner@dhsb-1.service',
+    'Id=gh-runner@runner-1.service',
     'ActiveState=failed',
     'SubState=failed',
     'MainPID=0',
@@ -65,8 +65,8 @@ test('parseSystemctlBatch parses multiple units in one output', () => {
     tasks: 42,
     cpuTimeSec: 13,
   });
-  assert.deepEqual(map.get('gh-runner@dhsb-1.service'), {
-    unit: 'gh-runner@dhsb-1.service',
+  assert.deepEqual(map.get('gh-runner@runner-1.service'), {
+    unit: 'gh-runner@runner-1.service',
     active: false,
     activeState: 'failed',
     state: 'failed',

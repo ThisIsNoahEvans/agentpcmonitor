@@ -1,12 +1,15 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { expandHome } from '../env.js';
 import { getLastProcScan, scanProcesses } from './procScan.js';
 import { getProviderAccounts } from './providers.js';
 import { getCachedUnit, queryUserUnits } from './systemdUnits.js';
 
 const HOME = os.homedir();
-const WORKTREES_ROOT = path.join(HOME, '.t3', 'worktrees');
+const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
+const WORKTREES_ROOT = path.join(T3_HOME, 'worktrees');
+const T3_SERVICE_NAME = process.env.T3_SERVICE_NAME || 't3code.service';
 
 let worktreeCache = { total: 0, byProject: [], updatedAt: 0 };
 
@@ -47,10 +50,10 @@ async function getWorktreeInventory(maxAgeMs = 10_000) {
 export async function collectT3({ procScan = null, unitMap = null, accounts = null, active = true } = {}) {
   let serviceUnit;
   if (unitMap) {
-    serviceUnit = unitMap.get('t3code.service') || getCachedUnit('t3code.service');
+    serviceUnit = unitMap.get(T3_SERVICE_NAME) || getCachedUnit(T3_SERVICE_NAME);
   } else {
-    const units = await queryUserUnits(['t3code.service'], { maxAgeMs: active ? 4000 : 15_000 });
-    serviceUnit = units.get('t3code.service') || getCachedUnit('t3code.service');
+    const units = await queryUserUnits([T3_SERVICE_NAME], { maxAgeMs: active ? 4000 : 15_000 });
+    serviceUnit = units.get(T3_SERVICE_NAME) || getCachedUnit(T3_SERVICE_NAME);
   }
 
   const service = {

@@ -1,3 +1,4 @@
+import './env.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -22,7 +23,8 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const ICON_PATH = path.resolve(__dirname, '../assets/icon.svg');
 
 const PORT = Number(process.env.PORT) || 3780;
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = process.env.HOST || '127.0.0.1';
+const T3_SERVICE_NAME = process.env.T3_SERVICE_NAME || 't3code.service';
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 10_000;
 const IDLE_GRACE_MS = 15_000;
@@ -113,7 +115,7 @@ async function sampleOnce({ forceActive = false } = {}) {
   sampleInFlight = (async () => {
     const active = forceActive || updateActiveState();
     const runnerUnits = await getDiscoveredRunnerUnits();
-    const allUnits = ['t3code.service', ...runnerUnits];
+    const allUnits = [T3_SERVICE_NAME, ...runnerUnits];
 
     // Single native /proc scan (active mode only — no alert rule needs top processes)
     // + single batched `systemctl --user show` for t3code and all runners

@@ -14,13 +14,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { expandHome } from '../env.js';
 import { queueDuBytes } from './duQueue.js';
 import { getLastProcScan, scanProcesses } from './procScan.js';
 import { getCachedUnit, queryUserUnits } from './systemdUnits.js';
 
 const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
-const RUNNERS_ROOT = path.join(HOME, 'actions-runner');
+const RUNNERS_ROOT = expandHome(process.env.APM_RUNNERS_DIR) || path.join(HOME, 'actions-runner');
+const RUNNER_UNIT_PREFIX = process.env.APM_RUNNER_UNIT_PREFIX || 'gh-runner@';
 const WORK_CACHE_FILE = path.join(HOME, '.cache', 'agentpcmonitor', 'runner-work-sizes.json');
 
 const WORK_WARN_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB per runner
@@ -136,7 +138,7 @@ export async function discoverRunners() {
       }
       found.push({
         name: entry.name,
-        unit: `gh-runner@${entry.name}.service`,
+        unit: `${RUNNER_UNIT_PREFIX}${entry.name}.service`,
         dir,
         agentName: cfg.agentName || entry.name,
         repo: scope,

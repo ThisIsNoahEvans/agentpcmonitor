@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-export const DATA_DIR = process.env.APM_DATA_DIR || path.join(os.homedir(), '.local', 'share', 'agentpcmonitor');
+import { expandHome } from '../env.js';
+
+export const DATA_DIR = expandHome(process.env.APM_DATA_DIR) || path.join(os.homedir(), '.local', 'share', 'agentpcmonitor');
 
 const queues = new Map();
 

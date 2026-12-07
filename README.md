@@ -7,8 +7,9 @@ Zero-dependency local web dashboard for monitoring this T3 Code server (CPU, per
 ## Running Locally
 
 ```bash
+cp .env.example .env   # optional: customize HOST, PORT, paths, etc.
 npm start
-# listens on http://0.0.0.0:3780 (override with PORT / HOST)
+# listens on http://127.0.0.1:3780 by default (override with HOST / PORT in .env)
 ```
 
 The server has no authentication of its own. Use it on a trusted LAN, or behind something that does (such as Cloudflare Access) when it is exposed.

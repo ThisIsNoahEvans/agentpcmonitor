@@ -216,7 +216,7 @@ function renderHero(s) {
   const { system, hardware, storage, processes } = s;
   const cpu = system.cpu, mem = system.memory, gpu = hardware.gpu;
   const root = storage.filesystems.find((f) => f.mount === '/');
-  const nvme = storage.filesystems.find((f) => f.mount === '/mnt/ubuntu-dev') || storage.filesystems.find((f) => f.mount !== '/' && f.filesystem.startsWith('/dev/nvme'));
+  const nvme = storage.filesystems.find((f) => f.mount !== '/' && f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
   const gpuAvail = Boolean(gpu?.available);
   const coreCount = cpu.perCorePct.length;
   const hasNvme = Boolean(nvme);

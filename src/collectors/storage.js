@@ -10,11 +10,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { expandHome } from '../env.js';
 import { refreshDockerDf } from './docker.js';
 import { queueDuBytes } from './duQueue.js';
 
 const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
+const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
+const RUNNERS_DIR = expandHome(process.env.APM_RUNNERS_DIR) || path.join(HOME, 'actions-runner');
+const T3_TMP_DIR = expandHome(process.env.APM_T3_TMP_DIR) || '/var/tmp/t3-tmp';
+const DEV_DIR = expandHome(process.env.APM_DEV_DIR) || path.join(HOME, 'dev');
+const CODEX_DIR = expandHome(process.env.CODEX_HOME) || path.join(HOME, '.codex');
+const GO_CACHE_DIR = expandHome(process.env.APM_GO_CACHE_DIR) || '/var/tmp/go-cache';
+const EXTRA_MOUNT = process.env.APM_EXTRA_MOUNT ? expandHome(process.env.APM_EXTRA_MOUNT) : '';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HYGIENE_SCRIPT = path.resolve(__dirname, '../../scripts/storage-hygiene.py');
 const CACHE_FILE = path.join(HOME, '.cache', 'agentpcmonitor', 'storage-breakdown.json');
@@ -24,17 +32,17 @@ const BREAKDOWN_IDLE_MS = 30 * 60_000;
 const MOUNTS_TTL_MS = 15_000;
 
 const TARGETS = [
-  { key: 't3-worktrees', label: 'T3 Worktrees', path: path.join(HOME, '.t3', 'worktrees'), category: 't3' },
-  { key: 'gh-runners', label: 'GitHub Runners (~/actions-runner)', path: path.join(HOME, 'actions-runner'), category: 'runner' },
+  { key: 't3-worktrees', label: 'T3 Worktrees', path: path.join(T3_HOME, 'worktrees'), category: 't3' },
+  { key: 'gh-runners', label: `GitHub Runners (${RUNNERS_DIR})`, path: RUNNERS_DIR, category: 'runner' },
   { key: 'android-sdk', label: 'Android SDK (~/Android/Sdk)', path: path.join(HOME, 'Android', 'Sdk'), category: 'sdk' },
-  { key: 't3-userdata', label: 'T3 Userdata & Logs', path: path.join(HOME, '.t3', 'userdata'), category: 't3' },
-  { key: 't3-tmp', label: 'T3 Temp (/var/tmp/t3-tmp)', path: '/var/tmp/t3-tmp', category: 'cache' },
-  { key: 'dev', label: 'Dev Repos (~/dev)', path: path.join(HOME, 'dev'), category: 'code' },
-  { key: 'codex', label: 'Codex (~/.codex)', path: path.join(HOME, '.codex'), category: 'agent' },
+  { key: 't3-userdata', label: 'T3 Userdata & Logs', path: path.join(T3_HOME, 'userdata'), category: 't3' },
+  { key: 't3-tmp', label: `T3 Temp (${T3_TMP_DIR})`, path: T3_TMP_DIR, category: 'cache' },
+  { key: 'dev', label: `Dev Repos (${DEV_DIR})`, path: DEV_DIR, category: 'code' },
+  { key: 'codex', label: `Codex (${CODEX_DIR})`, path: CODEX_DIR, category: 'agent' },
   { key: 'bun', label: 'Bun Cache (~/.bun)', path: path.join(HOME, '.bun'), category: 'cache' },
   { key: 'npm', label: 'npm Cache (~/.npm)', path: path.join(HOME, '.npm'), category: 'cache' },
   { key: 'cache', label: 'User Cache (~/.cache)', path: path.join(HOME, '.cache'), category: 'cache' },
-  { key: 'go-cache', label: 'Go Cache (/var/tmp/go-cache)', path: '/var/tmp/go-cache', category: 'cache' },
+  { key: 'go-cache', label: `Go Cache (${GO_CACHE_DIR})`, path: GO_CACHE_DIR, category: 'cache' },
 ];
 
 let cachedMounts = [];
@@ -97,8 +105,8 @@ async function getRelevantMounts() {
         if (
           !existing ||
           mount === '/' ||
-          mount === '/mnt/ubuntu-dev' ||
-          (existing.mount !== '/' && existing.mount !== '/mnt/ubuntu-dev' && mount.length < existing.mount.length)
+          (EXTRA_MOUNT && mount === EXTRA_MOUNT) ||
+          (existing.mount !== '/' && (!EXTRA_MOUNT || existing.mount !== EXTRA_MOUNT) && mount.length < existing.mount.length)
         ) {
           byDevice.set(fsName, entry);
         }
@@ -144,7 +152,7 @@ async function collectFilesystems() {
 
   const filesystems = entries.filter(Boolean);
   filesystems.sort((a, b) => {
-    const rank = (m) => (m === '/' ? 0 : m === '/mnt/ubuntu-dev' ? 1 : m === '/tmp' ? 2 : 3);
+    const rank = (m) => (m === '/' ? 0 : EXTRA_MOUNT && m === EXTRA_MOUNT ? 1 : m === '/tmp' ? 2 : 3);
     const ra = rank(a.mount);
     const rb = rank(b.mount);
     if (ra !== rb) return ra - rb;

@@ -7,7 +7,7 @@ import os from 'node:os';
 
 const PAGE_SIZE = 4096;
 const CLK_TCK = 100;
-const HOME_DIR = process.env.HOME || os.homedir() || '/home/noah';
+const HOME_DIR = process.env.HOME || os.homedir();
 
 // Candidate comm names that might be a T3 agent or GitHub Actions worker
 const AGENT_OR_WORKER_COMMS = new Set([

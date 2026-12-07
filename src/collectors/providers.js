@@ -5,8 +5,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { expandHome } from '../env.js';
+
 const HOME = os.homedir();
-const T3_HOME = process.env.T3CODE_HOME || path.join(HOME, '.t3');
+const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
 const SETTINGS_FILE = path.join(T3_HOME, 'userdata', 'settings.json');
 const AG_BASE = path.join(T3_HOME, 'userdata', 'providers', 'antigravity');
 
@@ -22,10 +24,7 @@ const DRIVER_PROVIDER = {
 // Drivers whose usage limits this monitor knows how to read.
 export const TRACKED_KINDS = new Set(['claude', 'codex', 'antigravity']);
 
-function expandHome(p) {
-  if (!p) return p;
-  return p.replace(/^~(?=$|\/)/, HOME).replace(/\/+$/, '');
-}
+// Uses shared expandHome from ../env.js
 
 function titleCase(s) {
   return s.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

@@ -4,11 +4,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/noah/.t3/projects/agentpcmonitor
-ExecStart=/usr/bin/node /home/noah/.t3/projects/agentpcmonitor/src/server.js
-Environment=PORT=3780
-Environment=HOST=0.0.0.0
-Environment=PATH=/home/noah/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=%h/.t3/projects/agentpcmonitor
+ExecStart=/usr/bin/node src/server.js
+EnvironmentFile=-%h/.t3/projects/agentpcmonitor/.env
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=on-failure
 RestartSec=3
 

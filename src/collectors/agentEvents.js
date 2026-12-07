@@ -4,7 +4,10 @@
 import os from 'node:os';
 import path from 'node:path';
 
-const DB_PATH = process.env.T3_STATE_DB || path.join(os.homedir(), '.t3', 'userdata', 'statev2.sqlite');
+import { expandHome } from '../env.js';
+
+const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(os.homedir(), '.t3');
+const DB_PATH = expandHome(process.env.T3_STATE_DB) || path.join(T3_HOME, 'userdata', 'statev2.sqlite');
 const MIN_RUN_SEC = Number(process.env.APM_MIN_RUN_SEC ?? 120);
 
 let sqlite;

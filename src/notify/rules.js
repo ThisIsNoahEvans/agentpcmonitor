@@ -57,11 +57,12 @@ function systemConditions(s, out) {
     });
   }
 
+  const t3Service = process.env.T3_SERVICE_NAME || 't3code.service';
   const t3 = s.t3.service;
   out.push({
     key: 't3-down', category: 'system', raise: !t3.active, clear: t3.active, holdSec: 60, urgent: true,
-    title: 'T3 Code is down', body: `t3code.service is ${t3.state}`,
-    recovery: { title: 'T3 Code is back', body: 't3code.service is running again' },
+    title: 'T3 Code is down', body: `${t3Service} is ${t3.state}`,
+    recovery: { title: 'T3 Code is back', body: `${t3Service} is running again` },
   });
 }
 

@@ -30,13 +30,38 @@ import subprocess
 import time
 from pathlib import Path
 
+def load_dotenv() -> None:
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    try:
+        raw = env_path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in raw.splitlines():
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith("#") or "=" not in trimmed:
+            continue
+        key, val = trimmed.split("=", 1)
+        key = key.strip()
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            continue
+        if key in os.environ:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        os.environ[key] = val
+
+
+load_dotenv()
+
 HOME = Path.home()
-WORKTREES_ROOT = HOME / ".t3" / "worktrees"
-RUNNERS_ROOT = HOME / "actions-runner"
-T3_TMP = Path("/var/tmp/t3-tmp")
-CLAUDE_TMP = T3_TMP / "claude-1000"
+T3_HOME = Path(os.environ.get("T3CODE_HOME") or (HOME / ".t3")).expanduser()
+WORKTREES_ROOT = T3_HOME / "worktrees"
+RUNNERS_ROOT = Path(os.environ.get("APM_RUNNERS_DIR") or (HOME / "actions-runner")).expanduser()
+T3_TMP = Path(os.environ.get("APM_T3_TMP_DIR") or "/var/tmp/t3-tmp").expanduser()
+CLAUDE_TMP = T3_TMP / f"claude-{os.getuid()}"
 NODE_COMPILE_CACHE = T3_TMP / "node-compile-cache"
-GO_CACHE = Path("/var/tmp/go-cache")
+GO_CACHE = Path(os.environ.get("APM_GO_CACHE_DIR") or "/var/tmp/go-cache").expanduser()
 NPM_CACACHE = HOME / ".npm" / "_cacache"
 
 RUNNER_WORK_RESERVED = {"_actions", "_PipelineMapping", "_temp", "_tool", "_update"}
