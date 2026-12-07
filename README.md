@@ -62,10 +62,10 @@ Each device picks its own categories:
 | Agent needs you | A T3 Code thread is waiting for an approval or an answer |
 | Agent health | A running thread has no activity for 15 min, or an agent's process tree sustains 400% CPU (5 min) or 8 GB (1 min), or has 200+ processes or 100+ new ones in a minute |
 | Agent finished or failed | A run of 2+ minutes completes, any run fails, or a scheduled task fails (subagents excluded) |
-| AI limits | An account passes 90%, hits its limit, becomes available again, or needs signing in |
+| AI limits | An account passes 90%, hits its limit, becomes available again, needs signing in, or is on pace to hit a limit before it resets |
 | GitHub runners | A job fails, or a runner is down, offline on GitHub, or restarts |
 | System | Memory ≥92%, swap ≥80%, CPU ≥95% for 15 min, hot CPU/GPU/NVMe, T3 Code down, PC restarted |
-| Storage | A disk passes 90%, then 96% |
+| Storage | A disk passes 90%, then 96%, or is projected to fill within 7 days (`APM_FORECAST_DISK_DAYS`) |
 | Docker | A container is unhealthy or crash-looping, or the daemon stops responding |
 | Daily digest (off by default) | Once a day: runs finished/failed, agent questions, limit, runner and other alerts from the last 24h, and root disk change. Skipped when nothing happened; a missed run is sent once on next start |
 
@@ -81,6 +81,10 @@ Notifications are sent from this PC, so none can arrive while it is off or has n
 ## Metrics history
 
 History is stored in `$APM_DATA_DIR/history/` as three small NDJSON files: 5-second points for the last hour, 1-minute points for 24 hours and 15-minute points for 30 days. Retention is set with `APM_HISTORY_FINE_HOURS`, `APM_HISTORY_MEDIUM_HOURS` and `APM_HISTORY_COARSE_DAYS`, and `APM_HISTORY=off` disables it. Each file is rewritten once it reaches 1.5x its capacity, so the defaults never exceed about 1.5 MB in total. Corrupt lines are skipped and the file is repaired on start. Up to 5 seconds of data can be lost on a crash.
+
+## Forecasts
+
+Every 5 minutes the monitor samples each disk's usage and each AI limit window's usage (kept in `forecast-series.json` in `APM_DATA_DIR`, 14 days for disks and 8 days for limits). A robust Theil-Sen trend gives an ETA, shown on the Storage and AI limits cards. Nothing is shown when there is too little data (disks need 3 hours, session limits 20 minutes), when the trend is flat or falling, or just after a cleanup or limit reset, since only data after the last drop counts. Limit ETAs appear only when the limit would be hit before it resets.
 
 ## Storage hygiene service
 
@@ -125,6 +129,7 @@ npm test
 - `GET /api/runners` — GitHub Actions self-hosted runner status (org & repo level), jobs, `_work` sizes, and alerts
 - `GET /api/docker` — Docker container counts and `docker system df` summary
 - `GET /api/history?metric=cpu&range=24h` — downsampled history (metrics: `cpu mem swap gpu gpuMem gpuTemp cpuTemp disk rx tx diskRead diskWrite agents`; ranges: `1h 24h 7d 30d`)
+- `GET /api/forecasts` — disk-full and limit-burn ETAs
 - `GET /api/limits` — AI provider usage limits (cached 5m)
 - `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
@@ -138,6 +143,7 @@ npm test
 - `src/server.js`: HTTP server, API and SSE stream
 - `src/collectors/`: one module per data source
 - `src/history/`: tiered NDJSON metrics history
+- `src/forecast/`: trend maths and the usage sampler behind ETAs
 - `src/notify/`: alert rules, engine, Web Push and storage
 - `src/public/`: the dashboard front end and service worker
 - `scripts/storage-hygiene.py`: cleanup script
