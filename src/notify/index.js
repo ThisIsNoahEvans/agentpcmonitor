@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import { closeAgentEventsDb, collectAgentEvents } from '../collectors/agentEvents.js';
 import { createEngine } from './engine.js';
+import { buildDigest, dueRun, parseTime, validTimeZone } from './digest.js';
 import { CATEGORIES } from './rules.js';
 import { readJson, writeJson } from './store.js';
 import { generateVapidKeys, isValidSubscription, sendPush } from './webpush.js';
@@ -12,6 +13,8 @@ const MAX_HISTORY = 100;
 const MAX_DEVICES = 20;
 const MAX_SEPARATE = 4;
 const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+const DEFAULT_CATEGORY_IDS = CATEGORIES.filter((c) => !c.optIn).map((c) => c.id);
+const DIGEST_CHECK_MS = 60_000;
 
 export async function createNotifier({ onAlerts } = {}) {
   let vapid = await readJson('vapid.json', null);
@@ -28,6 +31,12 @@ export async function createNotifier({ onAlerts } = {}) {
   let agentPolledAt = 0;
   let busy = false;
   const startedAt = Date.now();
+
+  // APM_DIGEST_TIME is HH:MM wall-clock in APM_DIGEST_TZ (default: this machine); "off" disables.
+  const digestTime = /^off$/i.test(process.env.APM_DIGEST_TIME || '') ? null : parseTime(process.env.APM_DIGEST_TIME || '08:00');
+  const digestTz = validTimeZone(process.env.APM_DIGEST_TZ) ? process.env.APM_DIGEST_TZ : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const digestState = await readJson('digest-state.json', { lastHandled: 0, diskUsedBytes: null });
+  let diskUsedBytes = null;
 
   const saveDevices = () => writeJson('subscriptions.json', devices);
 
@@ -68,7 +77,29 @@ export async function createNotifier({ onAlerts } = {}) {
     }));
   }
 
+  function digestMessage(now) {
+    const delta = diskUsedBytes != null && digestState.diskUsedBytes != null ? diskUsedBytes - digestState.diskUsedBytes : null;
+    return buildDigest(history, { now, diskDeltaBytes: delta });
+  }
+
+  async function digestTick(now = Date.now()) {
+    if (!digestTime || !devices.length) return;
+    const due = dueRun(now, digestState.lastHandled, digestTime, digestTz);
+    if (due == null) return;
+    // Record first, so a slow send can never repeat.
+    digestState.lastHandled = due;
+    const message = digestMessage(now);
+    if (diskUsedBytes != null) digestState.diskUsedBytes = diskUsedBytes;
+    await writeJson('digest-state.json', digestState);
+    if (!message) return;
+    await Promise.all(devices.filter((d) => d.categories.includes('digest')).map((d) => deliver(d, message)));
+  }
+
+  const digestTimer = setInterval(() => digestTick().catch((err) => console.error(`[digest] ${err.message}`)), DIGEST_CHECK_MS);
+  digestTimer.unref();
+
   async function observe(snapshot) {
+    diskUsedBytes = (snapshot.storage?.filesystems || []).find((f) => f.mount === '/')?.usedBytes ?? diskUsedBytes;
     if (busy) return;
     busy = true;
     try {
@@ -93,7 +124,7 @@ export async function createNotifier({ onAlerts } = {}) {
   }
 
   const findDevice = (endpoint) => devices.find((d) => d.subscription.endpoint === endpoint);
-  const cleanCategories = (list) => (Array.isArray(list) ? CATEGORY_IDS.filter((id) => list.includes(id)) : CATEGORY_IDS);
+  const cleanCategories = (list) => (Array.isArray(list) ? CATEGORY_IDS.filter((id) => list.includes(id)) : DEFAULT_CATEGORY_IDS);
 
   // Returns [status, body], or null when the route is not ours.
   async function handle(method, pathname, body, origin) {
@@ -108,7 +139,7 @@ export async function createNotifier({ onAlerts } = {}) {
       const device = {
         subscription: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
         // Omitted on the app's routine re-sync, which must not reset the choices.
-        categories: body.categories ? cleanCategories(body.categories) : existing?.categories || CATEGORY_IDS,
+        categories: body.categories ? cleanCategories(body.categories) : existing?.categories || DEFAULT_CATEGORY_IDS,
         origin: /^https:\/\/[^/]+$/.test(origin || '') ? origin : existing?.origin || null,
       };
       devices = [...devices.filter((d) => d !== existing), device].slice(-MAX_DEVICES);
@@ -127,8 +158,13 @@ export async function createNotifier({ onAlerts } = {}) {
       const result = await deliver(device, { title: 'Test notification', body: 'Agent PC Monitor can reach this device.', tag: 'test' });
       return [result.ok ? 200 : 502, { ok: result.ok, error: result.ok ? null : `Push service returned ${result.status} ${result.detail}` }];
     }
+    if (pathname === '/api/push/test-digest') {
+      const message = digestMessage(Date.now()) || { title: 'Daily digest', body: 'Nothing happened in the last 24 hours.', tag: 'digest' };
+      const result = await deliver(device, message);
+      return [result.ok ? 200 : 502, { ok: result.ok, error: result.ok ? null : `Push service returned ${result.status} ${result.detail}` }];
+    }
     return null;
   }
 
-  return { observe, handle, close: closeAgentEventsDb };
+  return { observe, handle, digestTick, close: () => { clearInterval(digestTimer); closeAgentEventsDb(); } };
 }
