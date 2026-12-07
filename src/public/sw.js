@@ -1,5 +1,5 @@
-const CACHE = 'apm-shell-v1';
-const SHELL = ['/', '/style.css', '/app.js', '/alerts.js', '/icon.svg'];
+const CACHE = 'apm-shell-v2';
+const ASSETS = new Set(['/style.css', '/app.js', '/alerts.js', '/icon.svg']);
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
@@ -9,23 +9,50 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-// Network first: the cache only lets the app open when the PC is unreachable.
-// Cloudflare Access redirects pass straight through and are never cached.
+// HTML document (`/`): network-first (Cloudflare Access redirects pass straight through).
+// Static shell assets (JS/CSS/icon): stale-while-revalidate for instant loads on mobile.
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !SHELL.includes(url.pathname)) return;
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    try {
-      const res = await fetch(event.request);
-      if (res.ok && !res.redirected) await cache.put(url.pathname, res.clone());
-      return res;
-    } catch (err) {
-      const cached = await cache.match(url.pathname);
-      if (cached) return cached;
-      throw err;
-    }
-  })());
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  if (url.pathname === '/') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const res = await fetch(event.request);
+        if (res.ok && !res.redirected) await cache.put('/', res.clone());
+        return res;
+      } catch (err) {
+        const cached = await cache.match('/');
+        if (cached) return cached;
+        throw err;
+      }
+    })());
+    return;
+  }
+
+  if (ASSETS.has(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const cacheKey = url.pathname + url.search;
+      const cached = await cache.match(cacheKey);
+      const network = fetch(event.request)
+        .then((res) => {
+          if (res.ok && !res.redirected) cache.put(cacheKey, res.clone());
+          return res;
+        })
+        .catch(() => null);
+      if (cached) {
+        event.waitUntil(network);
+        return cached;
+      }
+      const res = await network;
+      if (res) return res;
+      const fallback = await cache.match(url.pathname);
+      if (fallback) return fallback;
+      throw new Error('Offline');
+    })());
+  }
 });
 
 // iOS revokes push permission if a push arrives without a visible notification.

@@ -1,22 +1,107 @@
+// GitHub Actions self-hosted runner collector.
+// Key optimizations vs the original implementation:
+// - Discovered runner configs cached by ~/actions-runner mtime + 60s TTL.
+// - Systemd status fetched in a single shared batched `systemctl --user show` call.
+// - Active Runner.Worker processes come from the unified /proc scanner (0 extra `ps` calls).
+// - `_diag` logs cached per runner by (newestFilename, size, mtimeMs), avoiding reading
+//   and regex-scanning up to 8x256KB every 2s when logs haven't changed.
+// - `_work` sizes persisted across restarts and refreshed sequentially through `duQueue`
+//   (ionice -c 3 nice -n 19) on busy->idle transitions, _work mtime changes (>=2m),
+//   explicit rescan/cleanup, or a 20m safety interval (instead of 8 parallel `du` every 30s).
+// - Journal errors fetched in ONE batched `journalctl` call every 2m active / 5m idle.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { queueDuBytes } from './duQueue.js';
+import { getLastProcScan, scanProcesses } from './procScan.js';
+import { getCachedUnit, queryUserUnits } from './systemdUnits.js';
 
 const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
 const RUNNERS_ROOT = path.join(HOME, 'actions-runner');
+const WORK_CACHE_FILE = path.join(HOME, '.cache', 'agentpcmonitor', 'runner-work-sizes.json');
 
 const WORK_WARN_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB per runner
-const TOTAL_WORK_WARN_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB total
+const DISCOVER_TTL_MS = 60_000;
+const DIAG_ACTIVE_MS = 4_000;
+const DIAG_IDLE_MS = 15_000;
+const WORK_MTIME_DEBOUNCE_MS = 2 * 60_000;
+const WORK_SAFETY_TTL_MS = 20 * 60_000;
+const JOURNAL_ACTIVE_MS = 2 * 60_000;
+const JOURNAL_IDLE_MS = 5 * 60_000;
+const GH_API_TTL_MS = 2 * 60_000;
 
-// Caches for slower / rate-limited sources
-const workSizeCache = new Map(); // name -> { bytes, updatedAt, inFlight }
-const journalCache = new Map(); // name -> { errors, updatedAt, inFlight }
-const ghApiCache = new Map(); // repo -> { runners: Map<name, info>, updatedAt, error, inFlight }
+// Caches
+let discoveredCache = { runners: [], rootMtimeMs: 0, updatedAt: 0 };
+const diagCache = new Map(); // runnerDir -> { checkedAt, newestName, size, mtimeMs, result }
+const workSizeCache = new Map(); // name -> { bytes, updatedAt, dirMtimeMs, inFlight, dirty }
+const prevBusyByRunner = new Map(); // name -> boolean
+const ghApiCache = new Map(); // apiPath -> { runners: Map, updatedAt, error, inFlight }
 
-async function discoverRunners() {
+let journalBatchCache = { byUnit: new Map(), updatedAt: 0, inFlight: false };
+let saveWorkTimer = null;
+
+// Load persisted runner _work sizes so restarts don't zero them or burst `du`
+try {
+  const saved = JSON.parse(await fs.readFile(WORK_CACHE_FILE, 'utf8'));
+  if (saved && typeof saved === 'object') {
+    for (const [name, entry] of Object.entries(saved)) {
+      if (entry && Number.isFinite(entry.bytes)) {
+        workSizeCache.set(name, {
+          bytes: entry.bytes,
+          updatedAt: Number(entry.updatedAt) || 0,
+          dirMtimeMs: Number(entry.dirMtimeMs) || 0,
+          inFlight: false,
+          dirty: false,
+        });
+      }
+    }
+  }
+} catch {}
+
+function scheduleSaveWorkCache() {
+  if (saveWorkTimer) return;
+  saveWorkTimer = setTimeout(async () => {
+    saveWorkTimer = null;
+    const obj = {};
+    for (const [name, v] of workSizeCache) {
+      obj[name] = { bytes: v.bytes, updatedAt: v.updatedAt, dirMtimeMs: v.dirMtimeMs };
+    }
+    try {
+      await fs.mkdir(path.dirname(WORK_CACHE_FILE), { recursive: true });
+      await fs.writeFile(WORK_CACHE_FILE, JSON.stringify(obj));
+    } catch {}
+  }, 1000);
+  saveWorkTimer.unref?.();
+}
+
+export function invalidateRunnerWorkSizes() {
+  for (const entry of workSizeCache.values()) {
+    entry.dirty = true;
+  }
+}
+
+export async function discoverRunners() {
+  const now = Date.now();
+  let rootMtimeMs = 0;
+  try {
+    const st = await fs.stat(RUNNERS_ROOT);
+    rootMtimeMs = st.mtimeMs;
+  } catch {
+    discoveredCache = { runners: [], rootMtimeMs: 0, updatedAt: now };
+    return [];
+  }
+
+  if (
+    discoveredCache.updatedAt > 0 &&
+    discoveredCache.rootMtimeMs === rootMtimeMs &&
+    now - discoveredCache.updatedAt < DISCOVER_TTL_MS
+  ) {
+    return discoveredCache.runners;
+  }
+
   const found = [];
   let entries;
   try {
@@ -51,6 +136,7 @@ async function discoverRunners() {
       }
       found.push({
         name: entry.name,
+        unit: `gh-runner@${entry.name}.service`,
         dir,
         agentName: cfg.agentName || entry.name,
         repo: scope,
@@ -65,214 +151,258 @@ async function discoverRunners() {
   }
 
   found.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  discoveredCache = { runners: found, rootMtimeMs, updatedAt: now };
   return found;
 }
 
-async function getSystemdStatus(name) {
-  const unit = `gh-runner@${name}.service`;
-  try {
-    const { stdout } = await execFileAsync(
-      'systemctl',
-      [
-        '--user',
-        'show',
-        unit,
-        '--property=ActiveState,SubState,NRestarts,MemoryCurrent,MainPID',
-      ],
-      { timeout: 3000 }
-    );
-    const props = {};
-    for (const line of stdout.split('\n')) {
-      const idx = line.indexOf('=');
-      if (idx > 0) props[line.slice(0, idx)] = line.slice(idx + 1).trim();
-    }
-    const mem = Number(props.MemoryCurrent);
-    const restarts = Number(props.NRestarts);
-    return {
-      unit,
-      active: props.ActiveState === 'active',
-      activeState: props.ActiveState || 'unknown',
-      subState: props.SubState || 'unknown',
-      nRestarts: Number.isFinite(restarts) ? restarts : 0,
-      memoryBytes: Number.isFinite(mem) ? mem : 0,
-      mainPid: Number(props.MainPID) || null,
-    };
-  } catch {
-    return {
-      unit,
-      active: false,
-      activeState: 'unknown',
-      subState: 'unknown',
-      nRestarts: 0,
-      memoryBytes: 0,
-      mainPid: null,
-    };
-  }
+export async function getDiscoveredRunnerUnits() {
+  const discovered = await discoverRunners();
+  return discovered.map((r) => r.unit);
 }
 
-async function getActiveWorkers() {
-  try {
-    const { stdout } = await execFileAsync(
-      'ps',
-      ['-eo', 'pid=,pcpu=,rss=,args='],
-      { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
-    );
-    const workers = [];
-    for (const line of stdout.split('\n')) {
-      if (!line.includes('Runner.Worker')) continue;
-      const m = line.trim().match(/^(\d+)\s+([\d.]+)\s+(\d+)\s+(.*)$/);
-      if (!m) continue;
-      const pid = Number(m[1]);
-      let cwd = '';
-      try {
-        cwd = await fs.readlink(`/proc/${pid}/cwd`);
-      } catch {
-        // process may have exited or unreadable
-      }
-      workers.push({
-        pid,
-        cpuPct: Number(m[2]),
-        rssBytes: Number(m[3]) * 1024,
-        args: m[4],
-        cwd,
-      });
-    }
-    return workers;
-  } catch {
-    return [];
+async function parseDiagLogsCached(runnerDir, minCheckMs) {
+  const now = Date.now();
+  const prev = diagCache.get(runnerDir);
+  if (prev && now - prev.checkedAt < minCheckMs) {
+    return prev.result;
   }
-}
 
-async function parseDiagLogs(runnerDir) {
   const diagDir = path.join(runnerDir, '_diag');
-  const result = {
-    currentJob: null,
-    lastJob: null,
-    recentFailures: 0,
-  };
+  const empty = { currentJob: null, lastJob: null, recentFailures: 0 };
   let files;
   try {
     files = await fs.readdir(diagDir);
   } catch {
-    return result;
+    diagCache.set(runnerDir, { checkedAt: now, newestName: null, size: 0, mtimeMs: 0, result: empty });
+    return empty;
   }
 
-  // Scan up to 8 newest Runner_*.log files (newest first) until we find job events
-  const runnerLogs = files.filter((f) => f.startsWith('Runner_') && f.endsWith('.log')).sort().reverse().slice(0, 8);
-  for (const logFile of runnerLogs) {
-    try {
-      const logPath = path.join(diagDir, logFile);
-      const stat = await fs.stat(logPath);
-      const readLen = Math.min(stat.size, 256 * 1024);
-      const fh = await fs.open(logPath, 'r');
-      const buf = Buffer.alloc(readLen);
-      await fh.read(buf, 0, readLen, stat.size - readLen);
-      await fh.close();
-      const text = buf.toString('utf8');
+  const runnerLogs = files
+    .filter((f) => f.startsWith('Runner_') && f.endsWith('.log'))
+    .sort()
+    .reverse()
+    .slice(0, 8);
 
-      let lastStarted = null;
-      let lastCompleted = null;
-      let failures = 0;
+  if (!runnerLogs.length) {
+    diagCache.set(runnerDir, { checkedAt: now, newestName: null, size: 0, mtimeMs: 0, result: empty });
+    return empty;
+  }
 
-      for (const line of text.split('\n')) {
-        const runM = line.match(/WRITE LINE:\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}Z):\s+Running job:\s+(.+?)\r?$/);
-        if (runM) {
-          lastStarted = { startedAt: runM[1].replace(' ', 'T'), name: runM[2].trim() };
-          continue;
-        }
-        const doneM = line.match(/WRITE LINE:\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}Z):\s+Job\s+(.+?)\s+completed with result:\s+(\S+)/);
-        if (doneM) {
-          const res = doneM[3].trim();
-          lastCompleted = {
-            finishedAt: doneM[1].replace(' ', 'T'),
-            name: doneM[2].trim(),
-            result: res,
-          };
-          if (res.toLowerCase() === 'failed' || res.toLowerCase() === 'canceled') {
-            failures += 1;
+  // Check if the newest log file is completely unchanged since last parse
+  const newestName = runnerLogs[0];
+  try {
+    const newestStat = await fs.stat(path.join(diagDir, newestName));
+    if (
+      prev &&
+      prev.newestName === newestName &&
+      prev.size === newestStat.size &&
+      prev.mtimeMs === newestStat.mtimeMs
+    ) {
+      prev.checkedAt = now;
+      return prev.result;
+    }
+
+    const result = { currentJob: null, lastJob: null, recentFailures: 0 };
+    for (let i = 0; i < runnerLogs.length; i++) {
+      const logFile = runnerLogs[i];
+      try {
+        const logPath = path.join(diagDir, logFile);
+        const stat = i === 0 ? newestStat : await fs.stat(logPath);
+        const readLen = Math.min(stat.size, 256 * 1024);
+        const fh = await fs.open(logPath, 'r');
+        const buf = Buffer.alloc(readLen);
+        await fh.read(buf, 0, readLen, stat.size - readLen);
+        await fh.close();
+        const text = buf.toString('utf8');
+
+        let lastStarted = null;
+        let lastCompleted = null;
+        let failures = 0;
+
+        for (const line of text.split('\n')) {
+          if (!line.includes('WRITE LINE:')) continue;
+          const runM = line.match(
+            /WRITE LINE:\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}Z):\s+Running job:\s+(.+?)\r?$/
+          );
+          if (runM) {
+            lastStarted = { startedAt: runM[1].replace(' ', 'T'), name: runM[2].trim() };
+            continue;
+          }
+          const doneM = line.match(
+            /WRITE LINE:\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}Z):\s+Job\s+(.+?)\s+completed with result:\s+(\S+)/
+          );
+          if (doneM) {
+            const res = doneM[3].trim();
+            lastCompleted = {
+              finishedAt: doneM[1].replace(' ', 'T'),
+              name: doneM[2].trim(),
+              result: res,
+            };
+            if (res.toLowerCase() === 'failed' || res.toLowerCase() === 'canceled') {
+              failures += 1;
+            }
           }
         }
-      }
 
-      if (lastStarted || lastCompleted) {
-        result.lastJob = lastCompleted;
-        result.recentFailures = failures;
-        if (lastStarted && (!lastCompleted || lastStarted.startedAt >= lastCompleted.finishedAt)) {
-          result.currentJob = lastStarted.name;
+        if (lastStarted || lastCompleted) {
+          result.lastJob = lastCompleted;
+          result.recentFailures = failures;
+          if (lastStarted && (!lastCompleted || lastStarted.startedAt >= lastCompleted.finishedAt)) {
+            result.currentJob = lastStarted.name;
+          }
+          break;
         }
-        break;
+      } catch {
+        // ignore log read races
       }
+    }
+
+    diagCache.set(runnerDir, {
+      checkedAt: now,
+      newestName,
+      size: newestStat.size,
+      mtimeMs: newestStat.mtimeMs,
+      result,
+    });
+    return result;
+  } catch {
+    return prev?.result || empty;
+  }
+}
+
+async function getWorkSizeSmart(name, workDir, { jobFinished = false } = {}) {
+  const now = Date.now();
+  const cached = workSizeCache.get(name) || {
+    bytes: 0,
+    updatedAt: 0,
+    dirMtimeMs: 0,
+    inFlight: false,
+    dirty: true,
+  };
+
+  if (jobFinished) cached.dirty = true;
+
+  let dirMtimeMs = cached.dirMtimeMs;
+  if (!cached.inFlight && (cached.dirty || now - cached.updatedAt >= WORK_MTIME_DEBOUNCE_MS)) {
+    try {
+      dirMtimeMs = (await fs.stat(workDir)).mtimeMs;
     } catch {
-      // ignore log read races
+      dirMtimeMs = 0;
     }
   }
 
-  return result;
-}
+  const mtimeChanged = dirMtimeMs > 0 && dirMtimeMs !== cached.dirMtimeMs;
+  const age = now - cached.updatedAt;
+  const shouldScan =
+    !cached.inFlight &&
+    (cached.updatedAt === 0 ||
+      cached.dirty ||
+      (mtimeChanged && age >= WORK_MTIME_DEBOUNCE_MS) ||
+      age >= WORK_SAFETY_TTL_MS);
 
-function getWorkSizeCached(name, workDir) {
-  const now = Date.now();
-  const cached = workSizeCache.get(name) || { bytes: 0, updatedAt: 0, inFlight: false };
-  if (!cached.inFlight && now - cached.updatedAt >= 30_000) {
+  if (shouldScan) {
     cached.inFlight = true;
+    cached.dirty = false;
     workSizeCache.set(name, cached);
-    execFileAsync('du', ['-sb', workDir], { timeout: 15_000 })
-      .then(({ stdout }) => {
-        const bytes = Number(stdout.trim().split(/\s+/)[0]) || 0;
-        workSizeCache.set(name, { bytes, updatedAt: Date.now(), inFlight: false });
+    queueDuBytes(workDir, { priority: 'low', timeoutMs: 30_000 })
+      .then((bytes) => {
+        workSizeCache.set(name, {
+          bytes,
+          updatedAt: Date.now(),
+          dirMtimeMs,
+          inFlight: false,
+          dirty: false,
+        });
+        scheduleSaveWorkCache();
       })
       .catch(() => {
-        workSizeCache.set(name, { bytes: cached.bytes, updatedAt: Date.now(), inFlight: false });
+        workSizeCache.set(name, {
+          ...cached,
+          updatedAt: Date.now(),
+          inFlight: false,
+        });
       });
   }
+
   return cached.bytes;
 }
 
-function getJournalErrorsCached(name) {
+function refreshJournalErrorsBatch(units, minIntervalMs) {
   const now = Date.now();
-  const cached = journalCache.get(name) || { errors: [], updatedAt: 0, inFlight: false };
-  if (!cached.inFlight && now - cached.updatedAt >= 30_000) {
-    cached.inFlight = true;
-    journalCache.set(name, cached);
-    execFileAsync(
-      'journalctl',
-      ['--user', '-u', `gh-runner@${name}.service`, '-p', 'err', '--since', '24 hours ago', '--no-pager', '-q', '-n', '5', '-o', 'short-iso'],
-      { timeout: 3000 }
-    )
-      .then(({ stdout }) => {
-        const errors = stdout
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        journalCache.set(name, { errors, updatedAt: Date.now(), inFlight: false });
-      })
-      .catch(() => {
-        journalCache.set(name, { errors: cached.errors, updatedAt: Date.now(), inFlight: false });
-      });
+  if (journalBatchCache.inFlight || now - journalBatchCache.updatedAt < minIntervalMs || !units.length) {
+    return;
   }
-  return cached.errors;
+  journalBatchCache.inFlight = true;
+  const args = ['--user'];
+  for (const u of units) args.push('-u', u);
+  args.push('-p', 'err', '--since', '24 hours ago', '--no-pager', '-q', '-n', '40', '-o', 'json');
+
+  execFileAsync('journalctl', args, { timeout: 4000, maxBuffer: 2 * 1024 * 1024 })
+    .then(({ stdout }) => {
+      const byUnit = new Map();
+      for (const line of stdout.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const entry = JSON.parse(line);
+          const unit = entry._SYSTEMD_USER_UNIT || entry.USER_UNIT;
+          if (!unit) continue;
+          const list = byUnit.get(unit) || [];
+          const ts = entry.__REALTIME_TIMESTAMP
+            ? new Date(Number(entry.__REALTIME_TIMESTAMP) / 1000).toISOString()
+            : '';
+          const msg = typeof entry.MESSAGE === 'string' ? entry.MESSAGE : '';
+          list.push(ts ? `${ts} ${msg}`.trim() : msg);
+          if (list.length > 5) list.shift();
+          byUnit.set(unit, list);
+        } catch {}
+      }
+      journalBatchCache = { byUnit, updatedAt: Date.now(), inFlight: false };
+    })
+    .catch(() => {
+      journalBatchCache = { ...journalBatchCache, updatedAt: Date.now(), inFlight: false };
+    });
+}
+
+function parsePaginatedGhRunners(stdout) {
+  const map = new Map();
+  // gh api --paginate may return one JSON object or multiple concatenated JSON objects
+  const text = stdout.trim();
+  if (!text) return map;
+  const chunks = [];
+  try {
+    chunks.push(JSON.parse(text));
+  } catch {
+    // Handle concatenated JSON objects `}{`
+    for (const part of text.split(/\}\s*\{/)) {
+      const normalized = `${part.startsWith('{') ? '' : '{'}${part}${part.endsWith('}') ? '' : '}'}`;
+      try {
+        chunks.push(JSON.parse(normalized));
+      } catch {}
+    }
+  }
+  for (const parsed of chunks) {
+    for (const r of parsed.runners || []) {
+      map.set(r.name, {
+        id: r.id,
+        status: r.status,
+        busy: Boolean(r.busy),
+        labels: (r.labels || []).map((l) => l.name),
+      });
+    }
+  }
+  return map;
 }
 
 function getGitHubRunnersCached(apiPath) {
   if (!apiPath) return null;
   const now = Date.now();
   const cached = ghApiCache.get(apiPath) || { runners: new Map(), updatedAt: 0, error: null, inFlight: false };
-  if (!cached.inFlight && now - cached.updatedAt >= 60_000) {
+  if (!cached.inFlight && now - cached.updatedAt >= GH_API_TTL_MS) {
     cached.inFlight = true;
     ghApiCache.set(apiPath, cached);
     execFileAsync('gh', ['api', apiPath, '--paginate'], { timeout: 8000 })
       .then(({ stdout }) => {
-        // Handle single or concatenated JSON objects from --paginate
-        const map = new Map();
-        const parsed = JSON.parse(stdout);
-        for (const r of parsed.runners || []) {
-          map.set(r.name, {
-            id: r.id,
-            status: r.status,
-            busy: Boolean(r.busy),
-            labels: (r.labels || []).map((l) => l.name),
-          });
-        }
+        const map = parsePaginatedGhRunners(stdout);
         ghApiCache.set(apiPath, { runners: map, updatedAt: Date.now(), error: null, inFlight: false });
       })
       .catch((err) => {
@@ -287,7 +417,7 @@ function getGitHubRunnersCached(apiPath) {
   return cached;
 }
 
-export async function collectRunners() {
+export async function collectRunners({ procScan = null, unitMap = null, active = true } = {}) {
   const discovered = await discoverRunners();
   if (!discovered.length) {
     return {
@@ -297,29 +427,51 @@ export async function collectRunners() {
     };
   }
 
-  const uniqueApiPaths = [...new Set(discovered.map((r) => r.apiPath).filter(Boolean))];
-  const [workers, ...ghResults] = await Promise.all([
-    getActiveWorkers(),
-    ...uniqueApiPaths.map((apiPath) => getGitHubRunnersCached(apiPath)),
-  ]);
+  const runnerUnits = discovered.map((r) => r.unit);
+  const units =
+    unitMap ||
+    (await queryUserUnits(runnerUnits, { maxAgeMs: active ? 4000 : 15_000 }));
 
+  const scan = procScan || (active ? scanProcesses() : getLastProcScan());
+  const workers = scan.workers || [];
+
+  refreshJournalErrorsBatch(runnerUnits, active ? JOURNAL_ACTIVE_MS : JOURNAL_IDLE_MS);
+
+  const uniqueApiPaths = [...new Set(discovered.map((r) => r.apiPath).filter(Boolean))];
   const ghByApiPath = new Map();
-  uniqueApiPaths.forEach((apiPath, i) => ghByApiPath.set(apiPath, ghResults[i]));
+  for (const apiPath of uniqueApiPaths) {
+    ghByApiPath.set(apiPath, getGitHubRunnersCached(apiPath));
+  }
+
+  const diagMinCheckMs = active ? DIAG_ACTIVE_MS : DIAG_IDLE_MS;
 
   const runners = await Promise.all(
     discovered.map(async (r) => {
-      const workDir = path.join(r.dir, r.workFolder);
-      const [service, diag, workBytes, journalErrors] = await Promise.all([
-        getSystemdStatus(r.name),
-        parseDiagLogs(r.dir),
-        getWorkSizeCached(r.name, workDir),
-        getJournalErrorsCached(r.name),
-      ]);
+      const unitInfo = units.get(r.unit) || getCachedUnit(r.unit);
+      const service = {
+        unit: r.unit,
+        active: unitInfo.active,
+        activeState: unitInfo.activeState,
+        subState: unitInfo.subState,
+        nRestarts: unitInfo.nRestarts,
+        memoryBytes: unitInfo.memoryBytes,
+        mainPid: unitInfo.mainPid,
+      };
 
       const prefix = r.dir + path.sep;
       const worker = workers.find((w) => w.args.includes(prefix) || w.cwd.startsWith(prefix)) || null;
       const busy = Boolean(worker);
+      const wasBusy = prevBusyByRunner.get(r.name) || false;
+      prevBusyByRunner.set(r.name, busy);
+      const jobFinished = wasBusy && !busy;
 
+      const workDir = path.join(r.dir, r.workFolder);
+      const [diag, workBytes] = await Promise.all([
+        parseDiagLogsCached(r.dir, diagMinCheckMs),
+        getWorkSizeSmart(r.name, workDir, { jobFinished }),
+      ]);
+
+      const journalErrors = journalBatchCache.byUnit.get(r.unit) || [];
       const ghScope = ghByApiPath.get(r.apiPath);
       const ghInfo = ghScope?.runners?.get(r.agentName) || null;
 

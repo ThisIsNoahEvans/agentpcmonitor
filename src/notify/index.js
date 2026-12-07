@@ -1,7 +1,7 @@
 // Notification service: runs the engine, keeps history and subscriptions, and
 // handles the push API.
 import fs from 'node:fs/promises';
-import { collectAgentEvents } from '../collectors/agentEvents.js';
+import { closeAgentEventsDb, collectAgentEvents } from '../collectors/agentEvents.js';
 import { createEngine } from './engine.js';
 import { CATEGORIES } from './rules.js';
 import { readJson, writeJson } from './store.js';
@@ -13,7 +13,7 @@ const MAX_DEVICES = 20;
 const MAX_SEPARATE = 4;
 const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
 
-export async function createNotifier() {
+export async function createNotifier({ onAlerts } = {}) {
   let vapid = await readJson('vapid.json', null);
   if (!vapid) {
     vapid = generateVapidKeys();
@@ -85,6 +85,7 @@ export async function createNotifier() {
       history.unshift(...alerts);
       history.length = Math.min(history.length, MAX_HISTORY);
       writeJson('alerts.json', history);
+      onAlerts?.({ alerts: history, categories: CATEGORIES });
       dispatch(alerts).catch((err) => console.error(`[push] ${err.message}`));
     } finally {
       busy = false;
@@ -129,5 +130,5 @@ export async function createNotifier() {
     return null;
   }
 
-  return { observe, handle };
+  return { observe, handle, close: closeAgentEventsDb };
 }

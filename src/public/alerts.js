@@ -10,6 +10,7 @@ const standalone = window.matchMedia('(display-mode: standalone)').matches || na
 const sheet = $('alerts-sheet');
 let categories = [];
 let alerts = [];
+let lastAlertsSig = '';
 let chosen = null;
 let registration = null;
 let subscription = null;
@@ -35,6 +36,9 @@ function renderHistory() {
   const unread = alerts.filter((a) => a.at > lastSeen()).length;
   $('alerts-badge').textContent = unread > 99 ? '99+' : String(unread);
   $('alerts-badge').classList.toggle('hidden', !unread || sheet.open);
+  const sig = alerts.length ? `${alerts.length}:${alerts[0].at}:${alerts[0].title}` : '0';
+  if (sig === lastAlertsSig) return;
+  lastAlertsSig = sig;
   $('alerts-list').innerHTML = alerts.length
     ? alerts.map((a) => `<div class="alert ${a.urgent ? 'urgent' : ''}">
         <div class="at-top"><b>${esc(a.title)}</b><time>${esc(new Date(a.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</time></div>
@@ -174,5 +178,10 @@ async function init() {
 }
 
 init();
-setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
+window.addEventListener('apm:alerts', (e) => {
+  if (!e.detail?.alerts) return;
+  ({ alerts, categories } = e.detail);
+  if (sheet.open) markSeen();
+  renderHistory();
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
