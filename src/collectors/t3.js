@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getProviderAccounts } from './providers.js';
 
 const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
@@ -42,12 +43,7 @@ async function getT3ServiceStatus() {
   }
 }
 
-const HOME_DIR = process.env.HOME || '/home/noah';
-// Antigravity account dirs under ~/.t3/userdata/providers/antigravity/<hash>
-const AG_ACCOUNTS = [
-  ['ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32', 'Antigravity 1 · NJM'],
-  ['6366cc49152c60b904e080a47f687ba41590d5bbafc2bb7ed681889cb5a10318', 'Antigravity 2 · NJE'],
-];
+const HOME_DIR = process.env.HOME || os.homedir();
 
 async function readEnv(pid) {
   try {
@@ -57,23 +53,26 @@ async function readEnv(pid) {
   }
 }
 
-// Which login/account an agent process runs under, matching the AI limits cards.
-async function resolveAccount(pid, provider, args) {
+// Which T3 provider instance an agent process runs under, matching the AI limits cards.
+async function resolveAccount(pid, provider, args, accounts) {
   const env = await readEnv(pid);
   const get = (k) => env.find((e) => e.startsWith(`${k}=`))?.slice(k.length + 1);
+  const ofKind = (kind) => accounts.filter((a) => a.kind === kind);
+  const tilde = (p) => p.replace(HOME_DIR, '~');
   if (provider === 'Claude') {
     const dir = (get('CLAUDE_CONFIG_DIR') || `${HOME_DIR}/.claude`).replace(/\/+$/, '');
-    if (dir === `${HOME_DIR}/.claude`) return 'Claude 1';
-    if (dir === `${HOME_DIR}/.claude2`) return 'Claude 2';
-    return dir.replace(HOME_DIR, '~');
+    return ofKind('claude').find((a) => a.homeDir === dir)?.label || tilde(dir);
   }
-  if (provider === 'Codex') return get('CODEX_HOME') ? get('CODEX_HOME').replace(HOME_DIR, '~') : 'Codex';
+  if (provider === 'Codex') {
+    const dir = (get('CODEX_HOME') || `${HOME_DIR}/.codex`).replace(/\/+$/, '');
+    return ofKind('codex').find((a) => a.homeDir === dir)?.label || tilde(dir);
+  }
   if (provider === 'Antigravity') {
     const hay = env.join(' ') + ' ' + args;
-    const hit = AG_ACCOUNTS.find(([hash]) => hay.includes(hash));
-    return hit ? hit[1] : 'Antigravity (unknown)';
+    return ofKind('antigravity').find((a) => hay.includes(a.hash))?.label || 'Antigravity (unknown)';
   }
-  return null;
+  const named = accounts.filter((a) => a.provider === provider);
+  return named.length === 1 ? named[0].label : null;
 }
 
 async function readCwd(pid) {
@@ -91,6 +90,7 @@ async function getActiveAgents() {
       ['-eo', 'pid=,ppid=,pcpu=,rss=,comm=,args='],
       { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
     );
+    const accounts = await getProviderAccounts();
     const agents = [];
     for (const line of stdout.split('\n')) {
       const m = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/);
@@ -128,10 +128,12 @@ async function getActiveAgents() {
       else if (wtMatch) workspace = `${wtMatch[1]} / ${wtMatch[2].slice(0, 32)}`;
       else if (projMatch) workspace = projMatch[1];
 
+      const account = await resolveAccount(pid, provider, args, accounts);
       agents.push({
         pid,
         provider,
-        account: await resolveAccount(pid, provider, args),
+        account,
+        color: accounts.find((a) => a.label === account)?.color || null,
         model: modelMatch ? modelMatch[1] : null,
         workspace,
         cpuPct,

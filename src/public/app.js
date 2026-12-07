@@ -115,6 +115,12 @@ function renderHero(s) {
     <div class="foot"><span>Disk R <b>${fmtRate(system.diskIo.readBytesPerSec)}</b> W <b>${fmtRate(system.diskIo.writeBytesPerSec)}</b></span></div>`;
 }
 
+// Provider dot, using the instance's T3 accent colour when it has one.
+function pdot(a) {
+  const c = /^#[0-9a-f]{3,8}$/i.test(a.color || '') ? ` style="background:${a.color}"` : '';
+  return `<span class="pdot p-${esc(a.provider)}"${c}></span>`;
+}
+
 function renderLimits(l) {
   if (!l?.accounts) return;
   $('limits-meta').textContent = l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${new Date(l.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'waiting…';
@@ -125,8 +131,15 @@ function renderLimits(l) {
     else if (a.stale && a.updatedAt) tag = '<span class="tag warn">cached</span>';
     else if (a.status === 'rate-limited') tag = '<span class="tag warn">stale</span>';
     else if (a.status === 'error') tag = '<span class="tag bad">error</span>';
+    else if (a.status === 'untracked') tag = '<span class="tag">no limits</span>';
+    if (a.status === 'untracked') {
+      return `<div class="limit untracked">
+      <div class="limit-top">${pdot(a)}<span class="name">${esc(a.label)}</span>${tag}</div>
+      <div class="note muted">${esc(a.provider)} has no usage-limit API to read</div>
+    </div>`;
+    }
     return `<div class="limit ${a.limitReached ? 'capped' : ''}">
-      <div class="limit-top"><span class="pdot p-${esc(a.provider)}"></span><span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>
+      <div class="limit-top">${pdot(a)}<span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>
       <div class="rings">${ring(a.sessionUsedPct, '5-hour', a.sessionResetsAt)}${ring(a.weeklyUsedPct, 'Weekly', a.weeklyResetsAt)}</div>
       ${a.note ? `<div class="note">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : ''}
     </div>`;
@@ -159,7 +172,7 @@ function renderT3(t3) {
   $('t3-meta').textContent = `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`;
   const agents = t3.agents.length
     ? t3.agents.map((a) => `<div class="agent">
-        <span class="who"><span class="pdot p-${esc(a.provider)}"></span>${esc(a.account || a.provider)}</span>
+        <span class="who">${pdot(a)}${esc(a.account || a.provider)}</span>
         <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace)}${a.model ? ` <span class="model">${esc(a.model)}</span>` : ''}</span>
         <span class="n num">${a.cpuPct.toFixed(0)}%</span>
         <span class="n num">${fmtBytes(a.rssBytes)}</span>

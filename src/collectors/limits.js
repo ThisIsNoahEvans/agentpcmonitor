@@ -3,53 +3,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getProviderAccounts, TRACKED_KINDS } from './providers.js';
 
 const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
-const AG_BASE = path.join(HOME, '.t3', 'userdata', 'providers', 'antigravity');
-
 const REFRESH_MS = 5 * 60 * 1000; // 5 minutes (gentle on Anthropic OAuth usage endpoint)
 const MANUAL_COOLDOWN_MS = 15_000;
 
-const ACCOUNTS = [
-  {
-    id: 'claude-1',
-    provider: 'Claude',
-    label: 'Claude 1',
-    kind: 'claude',
-    credPath: path.join(HOME, '.claude', '.credentials.json'),
-  },
-  {
-    id: 'claude-2',
-    provider: 'Claude',
-    label: 'Claude 2',
-    kind: 'claude',
-    credPath: path.join(HOME, '.claude2', '.credentials.json'),
-  },
-  {
-    id: 'codex',
-    provider: 'Codex',
-    label: 'Codex',
-    kind: 'codex',
-    credPath: path.join(HOME, '.codex', 'auth.json'),
-  },
-  {
-    id: 'ag-1',
-    provider: 'Antigravity',
-    label: 'Antigravity 1',
-    subtitle: 'NJM',
-    kind: 'antigravity',
-    usageHome: path.join(AG_BASE, 'ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32', 'usage-home'),
-  },
-  {
-    id: 'ag-2',
-    provider: 'Antigravity',
-    label: 'Antigravity 2',
-    subtitle: 'NJE',
-    kind: 'antigravity',
-    usageHome: path.join(AG_BASE, '6366cc49152c60b904e080a47f687ba41590d5bbafc2bb7ed681889cb5a10318', 'usage-home'),
-  },
-];
+// Accounts come from T3 Code's providerInstances; refreshed each poll.
+let ACCOUNTS = [];
+async function loadAccounts() {
+  ACCOUNTS = (await getProviderAccounts()).filter((a) => a.usageAccess !== 'denied');
+  return ACCOUNTS;
+}
 
 // Keep last-known good data per account so transient 429s never wipe the UI
 const accountState = new Map();
@@ -66,7 +32,13 @@ const BACKOFF_MAX_MS = 60 * 60 * 1000;
 const STATE_FILE = path.join(HOME, '.cache', 'agentpcmonitor', 'limits-state.json');
 try {
   const saved = JSON.parse(await fs.readFile(STATE_FILE, 'utf8'));
-  for (const v of Object.values(saved)) if (v?.id && v.updatedAt) accountState.set(v.id, { ...v, stale: true });
+  // Ids before accounts came from T3 settings -> their T3 instance ids.
+  const LEGACY_IDS = { 'claude-1': 'claudeAgent', 'claude-2': 'claude_2', 'ag-1': 'antigravity', 'ag-2': 'antigravity_nje' };
+  for (const v of Object.values(saved)) {
+    if (!v?.id || !v.updatedAt) continue;
+    const id = LEGACY_IDS[v.id] || v.id;
+    if (!accountState.has(id)) accountState.set(id, { ...v, id, stale: true });
+  }
 } catch {}
 async function saveState() {
   const good = {};
@@ -172,16 +144,27 @@ async function fetchCodex(acc) {
 const AGY_BIN = path.join(HOME, '.local', 'bin', 'agy');
 
 async function fetchAntigravity(acc) {
-  let bin = AGY_BIN;
+  let bin = acc.binaryPath || AGY_BIN;
   try {
-    await fs.access(AGY_BIN);
+    await fs.access(bin);
   } catch {
     bin = 'agy';
   }
-  const { stdout } = await execFileAsync(bin, ['usage'], {
-    timeout: 20_000,
-    env: { ...process.env, HOME: acc.usageHome },
-  });
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(bin, ['usage'], {
+      timeout: 20_000,
+      env: { ...process.env, HOME: acc.usageHome },
+    }));
+  } catch (err) {
+    const out = `${err.stderr || ''}\n${err.stdout || ''}`;
+    if (/not eligible|verify your account|sign ?in/i.test(out)) {
+      throw new Error('Account needs verifying or signing in again in Antigravity');
+    }
+    // First error line only; never surface sign-in URLs.
+    const line = out.split('\n').map((l) => l.trim()).find((l) => /^Error:/i.test(l));
+    throw new Error(line ? line.replace(/https?:\/\/\S+/g, '').slice(0, 160) : 'agy usage failed');
+  }
 
   let sessionUsedPct = null;
   let sessionResetsAt = null;
@@ -218,7 +201,24 @@ async function fetchAntigravity(acc) {
   };
 }
 
+function baseFields(acc) {
+  return { id: acc.id, provider: acc.provider, label: acc.label, subtitle: null, color: acc.color };
+}
+
+function emptyMetrics() {
+  return {
+    plan: null,
+    limitReached: false,
+    sessionUsedPct: null,
+    sessionResetsAt: null,
+    weeklyUsedPct: null,
+    weeklyResetsAt: null,
+  };
+}
+
 async function pollAccount(acc) {
+  if (!TRACKED_KINDS.has(acc.kind)) return; // no usage API for this driver
+
   const prev = accountState.get(acc.id);
   const bo = backoff.get(acc.id);
   if (bo && Date.now() < bo.nextAt) return; // still backing off after a 429
@@ -229,10 +229,7 @@ async function pollAccount(acc) {
     else if (acc.kind === 'antigravity') metrics = await fetchAntigravity(acc);
 
     accountState.set(acc.id, {
-      id: acc.id,
-      provider: acc.provider,
-      label: acc.label,
-      subtitle: acc.subtitle || null,
+      ...baseFields(acc),
       ...metrics,
       status: metrics.limitReached ? 'limited' : 'ok',
       stale: false,
@@ -246,27 +243,20 @@ async function pollAccount(acc) {
       const failures = (bo?.failures || 0) + 1;
       const wait = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
       backoff.set(acc.id, { failures, nextAt: Date.now() + wait });
-      note = `Anthropic is throttling this token (429) · retry in ${Math.round(wait / 60000)}m`;
+      note = `${acc.provider} is throttling this token (429) · retry in ${Math.round(wait / 60000)}m`;
     }
     if (prev && prev.updatedAt) {
       // Preserve last-known good values
       accountState.set(acc.id, {
         ...prev,
+        ...baseFields(acc),
         stale: true,
         note,
       });
     } else {
       accountState.set(acc.id, {
-        id: acc.id,
-        provider: acc.provider,
-        label: acc.label,
-        subtitle: acc.subtitle || null,
-        plan: null,
-        limitReached: false,
-        sessionUsedPct: null,
-        sessionResetsAt: null,
-        weeklyUsedPct: null,
-        weeklyResetsAt: null,
+        ...baseFields(acc),
+        ...emptyMetrics(),
         status: err.rateLimited ? 'rate-limited' : 'error',
         stale: true,
         note,
@@ -284,7 +274,8 @@ export async function refreshProviderLimits(force = false) {
 
   refreshInFlight = (async () => {
     try {
-      // Run codex + antigravity in parallel, stagger claude-1 and claude-2 to avoid burst 429s
+      await loadAccounts();
+      // Run other providers in parallel; stagger Claude accounts to avoid burst 429s
       const claudeAccs = ACCOUNTS.filter((a) => a.kind === 'claude');
       const otherAccs = ACCOUNTS.filter((a) => a.kind !== 'claude');
 
@@ -309,24 +300,13 @@ export async function refreshProviderLimits(force = false) {
 
 function getLimitsSnapshot() {
   const accounts = ACCOUNTS.map((acc) => {
-    return (
-      accountState.get(acc.id) || {
-        id: acc.id,
-        provider: acc.provider,
-        label: acc.label,
-        subtitle: acc.subtitle || null,
-        plan: null,
-        limitReached: false,
-        sessionUsedPct: null,
-        sessionResetsAt: null,
-        weeklyUsedPct: null,
-        weeklyResetsAt: null,
-        status: 'loading',
-        stale: false,
-        note: null,
-        updatedAt: null,
-      }
-    );
+    if (!TRACKED_KINDS.has(acc.kind)) {
+      return { ...baseFields(acc), ...emptyMetrics(), status: 'untracked', stale: false, note: null, updatedAt: null };
+    }
+    const st = accountState.get(acc.id);
+    // Labels and colours follow T3 settings even for cached values.
+    if (st) return { ...st, ...baseFields(acc) };
+    return { ...baseFields(acc), ...emptyMetrics(), status: 'loading', stale: false, note: null, updatedAt: null };
   });
 
   const limitedCount = accounts.filter((a) => a.limitReached).length;
@@ -340,6 +320,7 @@ function getLimitsSnapshot() {
 
 export function collectProviderLimits() {
   const now = Date.now();
+  loadAccounts().catch(() => {}); // cheap: settings.json is only re-read when it changes
   if (!refreshInFlight && (lastRefreshAt === 0 || now - lastRefreshAt >= REFRESH_MS)) {
     refreshProviderLimits(false).catch(() => {});
   }
