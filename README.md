@@ -2,17 +2,48 @@
 
 # Agent PC Monitor
 
-Zero-dependency local web dashboard for monitoring this T3 Code server (CPU, per-thread load, RAM/Swap, NVIDIA GPU, thermal sensors, disk/network I/O, GitHub Actions self-hosted runners, active T3 Code agents & worktrees, top processes, and storage hygiene).
+A zero-dependency, self-hosted dashboard for a Linux machine that runs AI coding agents. It shows what the machine is doing and how much room is left, and it sends push notifications when an agent needs you or something breaks.
 
-## Running Locally
+It is built around [T3 Code](https://t3.codes): it reads T3's state to show active agents, threads and worktrees. The system metrics work without it.
+
+## Features
+
+- **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
+- **T3 Code:** active agents, worktrees and their resource use.
+- **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
+- **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
+- **Docker:** container counts, health and `docker system df`.
+- **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
+- **Alerts:** Web Push to your phone or desktop, with per-device categories.
+- Live updates over Server-Sent Events, installable as a PWA.
+
+## Requirements
+
+- Linux with Node.js 20 or newer. There are no npm dependencies.
+- Optional: `nvidia-smi` (GPU), Docker, GitHub Actions runners, T3 Code, and Python 3 (storage hygiene). Cards for missing parts have nothing to show.
+
+## Quick start
 
 ```bash
-cp .env.example .env   # optional: customize HOST, PORT, paths, etc.
+git clone https://github.com/ThisIsNoahEvans/agentpcmonitor.git
+cd agentpcmonitor
+cp .env.example .env   # optional: HOST, PORT, paths
 npm start
-# listens on http://127.0.0.1:3780 by default (override with HOST / PORT in .env)
+# http://127.0.0.1:3780
 ```
 
-The server has no authentication of its own. Use it on a trusted LAN, or behind something that does (such as Cloudflare Access) when it is exposed.
+Every setting is documented in [`.env.example`](.env.example).
+
+> **Security:** the server has no authentication. It binds to `127.0.0.1` by default. If you set `HOST=0.0.0.0` or expose it through a tunnel, put it behind something that authenticates, such as Cloudflare Access, or keep it on a trusted LAN. The API exposes process names, paths and hardware details.
+
+## Run as a service
+
+Copy the units from `systemd/` into `~/.config/systemd/user/`, edit the paths if you cloned elsewhere (they assume `~/.t3/projects/agentpcmonitor`), then:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now agentpcmonitor.service
+```
 
 ## iPhone app and notifications
 
@@ -38,9 +69,9 @@ Most readings must persist before they fire, and each fires once until it recove
 
 Notifications are sent from this PC, so none can arrive while it is off or has no internet. Keys, subscriptions and alert history are in `~/.local/share/agentpcmonitor/` (`APM_DATA_DIR`).
 
-## Systemd User Services
+## Storage hygiene service
 
-Unit files live in `systemd/` and can be installed into `~/.config/systemd/user/`:
+Also in `systemd/`:
 
 - `agentpcmonitor.service` — keeps the dashboard running on port `3780`
 - `t3-storage-hygiene.timer` / `.service` — runs `scripts/storage-hygiene.py` every 6 hours to clean orphaned `/var/tmp/t3-tmp/claude-1000/*` worktree temp directories, stale `node-compile-cache` files, inactive build/package caches, idle GitHub Actions runner `_work/<repo>/` checkouts, `_work/_temp`, old `_diag/` logs (>14d), superseded `_dl/*.tar.gz` archives, and (only when no runner is busy) `docker builder prune -f --filter until=72h` + `docker image prune -f`. Never touches busy runners, runner config/credentials, Docker volumes, `~/Android/Sdk`, or `~/.local/share/jdk`.
@@ -64,10 +95,19 @@ npm test
 - `GET /api/stats` — full JSON telemetry snapshot + 3-minute history
 - `GET /api/runners` — GitHub Actions self-hosted runner status (org & repo level), jobs, `_work` sizes, and alerts
 - `GET /api/docker` — Docker container counts and `docker system df` summary
-- `GET /api/limits` — AI model provider usage limits (Claude 1/2, Codex, Antigravity 1/2; cached 5m)
+- `GET /api/limits` — AI provider usage limits (cached 5m)
 - `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
 - `GET /api/alerts` — recent alerts and notification categories
 - `GET /api/push/key`, `POST /api/push/{subscribe,unsubscribe,test}` — Web Push for this device
 - `POST /api/storage/refresh` — rescan directory breakdown
 - `POST /api/storage/cleanup` — run safe storage hygiene (`?dry=1` for dry run)
+
+## Project layout
+
+- `src/server.js`: HTTP server, API and SSE stream
+- `src/collectors/`: one module per data source
+- `src/notify/`: alert rules, engine, Web Push and storage
+- `src/public/`: the dashboard front end and service worker
+- `scripts/storage-hygiene.py`: cleanup script
+- `test/`: `node --test` suites
