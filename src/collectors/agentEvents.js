@@ -47,6 +47,17 @@ async function ensurePrepared() {
     tasks: db.prepare(`
       SELECT task_id AS id, title, last_run_at AS at FROM scheduled_tasks
       WHERE last_run_status = 'failed' AND last_run_at > ?`),
+    // Timeline rows: anything overlapping [from, to]. T3 persists these, so history survives our restarts.
+    tlRuns: db.prepare(`
+      SELECT x.run_id AS id, x.thread_id AS thread, x.status, x.requested_at AS start, x.completed_at AS end, t.title, p.title AS project
+      FROM orchestration_v2_projection_runs x ${THREAD}
+      WHERE x.requested_at < ? AND (x.completed_at IS NULL OR x.completed_at > ?) AND ${TOP_LEVEL}
+      ORDER BY x.requested_at LIMIT 3000`),
+    tlRequests: db.prepare(`
+      SELECT x.runtime_request_id AS id, x.thread_id AS thread, x.kind, x.created_at AS start, x.resolved_at AS end
+      FROM orchestration_v2_projection_runtime_requests x ${THREAD}
+      WHERE x.created_at < ? AND (x.resolved_at IS NULL OR x.resolved_at > ?) AND ${TOP_LEVEL}
+      ORDER BY x.created_at LIMIT 3000`),
   };
   return stmts;
 }
@@ -96,5 +107,16 @@ export async function collectAgentEvents(sinceIso) {
     if (!warned) console.error(`[agent events] ${err.message}`);
     warned = true;
     return [];
+  }
+}
+
+// Raw run / waiting-on-you rows for the timeline view; empty when T3's DB is unavailable.
+export async function collectTimelineRows(fromIso, toIso) {
+  try {
+    const s = await ensurePrepared();
+    return { runs: s.tlRuns.all(toIso, fromIso), requests: s.tlRequests.all(toIso, fromIso) };
+  } catch (err) {
+    closeAgentEventsDb();
+    return { runs: [], requests: [] };
   }
 }
