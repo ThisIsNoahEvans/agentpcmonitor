@@ -9,6 +9,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 ## Features
 
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
+- **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
@@ -98,6 +99,10 @@ Alerts (Storage category): critical-warning flag, spare below threshold, SMART f
 npm run hygiene:dry   # preview reclaimable space
 npm run hygiene       # run safe cleanup
 ```
+
+## Power draw
+
+CPU watts come from the RAPL counters in `/sys/class/powercap/intel-rapl:*/energy_uj` (Intel, and AMD Zen via the same interface). The first reading after start shows nothing, because watts need two samples. Most kernels make `energy_uj` readable by root only. When it can't be read, the CPU watts are hidden and `hardware.power.hint` in `/api/stats` says why. To enable it, grant read access yourself, for example a udev rule or a `systemd-tmpfiles` entry that chmods the files for your user. The monitor never uses sudo or changes permissions. GPU watts need no setup. `cpuW` and `gpuW` also appear in the metrics history.
 
 ## Tests
 
