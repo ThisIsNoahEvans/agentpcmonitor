@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent PC Monitor</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css?v=3">
+  <link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +20,7 @@
       </div>
     </div>
     <div class="topbar-right">
+      <div id="limits-pill" class="pill pill-muted">AI Limits: —</div>
       <div id="runners-pill" class="pill pill-muted">Runners: —</div>
       <div id="docker-pill" class="pill pill-muted">Docker: —</div>
       <div id="t3-pill" class="pill pill-muted">T3 Code: —</div>
@@ -118,6 +119,20 @@
           <span id="proc-count" class="mono">— procs</span>
         </div>
       </article>
+    </section>
+
+    <!-- AI Model Provider Limits -->
+    <section class="card" id="limits-section">
+      <div class="card-head">
+        <div>
+          <h2>AI Provider Limits</h2>
+          <div id="limits-meta" class="subline">Checking Claude, Codex &amp; Antigravity quotas…</div>
+        </div>
+        <div class="btn-group">
+          <button id="btn-refresh-limits" class="btn btn-ghost" type="button">Refresh</button>
+        </div>
+      </div>
+      <div id="limits-grid" class="limits-grid"></div>
     </section>
 
     <!-- GitHub Actions Self-Hosted Runners -->
@@ -275,6 +290,6 @@
     </section>
   </main>
 
-  <script type="module" src="/app.js?v=3"></script>
+  <script type="module" src="/app.js?v=4"></script>
 </body>
 </html>

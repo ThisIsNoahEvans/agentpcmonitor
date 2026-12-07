@@ -238,9 +238,112 @@ function renderDocker(docker) {
     .join('');
 }
 
+function fmtResetIn(iso) {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.floor((ts - Date.now()) / 1000);
+  if (diffSec <= 0) return 'resetting';
+  const d = Math.floor(diffSec / 86400);
+  const h = Math.floor((diffSec % 86400) / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  if (d > 0) return `resets ${d}d ${h}h`;
+  if (h > 0) return `resets ${h}h ${m}m`;
+  return `resets ${m}m`;
+}
+
+function limitBarClass(pct) {
+  if (pct == null) return 'bar-cyan';
+  if (pct >= 90) return 'bar-red';
+  if (pct >= 70) return 'bar-amber';
+  return 'bar-green';
+}
+
+function renderLimits(limits) {
+  const pill = $('limits-pill');
+  const meta = $('limits-meta');
+  const grid = $('limits-grid');
+
+  if (!limits || !limits.accounts) {
+    pill.textContent = 'AI Limits: —';
+    pill.className = 'pill pill-muted';
+    return;
+  }
+
+  const { accounts, limitedCount, updatedAt, refreshing } = limits;
+  const okCount = accounts.filter((a) => a.sessionUsedPct != null || a.weeklyUsedPct != null).length;
+
+  if (limitedCount > 0) {
+    pill.textContent = `AI Limits: ${limitedCount} at cap`;
+    pill.className = 'pill pill-warn';
+  } else if (okCount > 0) {
+    pill.textContent = `AI Limits: ${okCount}/${accounts.length} ok`;
+    pill.className = 'pill pill-ok';
+  } else {
+    pill.textContent = 'AI Limits: checking';
+    pill.className = 'pill pill-muted';
+  }
+
+  meta.textContent = refreshing
+    ? 'Refreshing provider usage…'
+    : updatedAt
+      ? `Cached 5m · updated ${new Date(updatedAt).toLocaleTimeString()}`
+      : 'Waiting for first check…';
+
+  grid.innerHTML = accounts
+    .map((a) => {
+      let badge = '<span class="state-tag state-idle">checking</span>';
+      if (a.limitReached) {
+        badge = '<span class="state-tag state-err">limit</span>';
+      } else if (a.status === 'ok') {
+        badge = `<span class="state-tag state-ok">${escapeHtml(a.plan || 'ok')}</span>`;
+      } else if (a.status === 'rate-limited') {
+        badge = '<span class="state-tag state-warn">429</span>';
+      } else if (a.status === 'error') {
+        badge = '<span class="state-tag state-err">err</span>';
+      }
+
+      const meter = (label, pct, resetIso) => {
+        const valText = pct == null ? '—' : `${pct}%`;
+        const resetText = fmtResetIn(resetIso);
+        const width = pct == null ? 0 : Math.min(100, pct);
+        return `
+          <div class="limit-meter">
+            <div class="limit-meter-row">
+              <span class="limit-meter-label">${label}</span>
+              <span class="limit-meter-val">${valText}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${limitBarClass(pct)}" style="width:${width}%"></div></div>
+            ${resetText ? `<span class="limit-reset">${escapeHtml(resetText)}</span>` : ''}
+          </div>`;
+      };
+
+      const noteHtml = a.note
+        ? `<div class="limit-note">${a.stale && a.updatedAt ? 'Cached · ' : ''}${escapeHtml(a.note)}</div>`
+        : a.extraUsageEnabled
+          ? '<div class="limit-note">Extra usage enabled</div>'
+          : '';
+
+      return `
+        <div class="limit-card ${a.limitReached ? 'is-limited' : ''}">
+          <div class="limit-head">
+            <div class="limit-title">
+              <span class="provider-dot dot-${escapeHtml(a.provider)}"></span>
+              <span class="truncate">${escapeHtml(a.label)}${a.subtitle ? ` <span class="limit-sub">${escapeHtml(a.subtitle)}</span>` : ''}</span>
+            </div>
+            ${badge}
+          </div>
+          ${meter('5h session', a.sessionUsedPct, a.sessionResetsAt)}
+          ${meter('7d weekly', a.weeklyUsedPct, a.weeklyResetsAt)}
+          ${noteHtml}
+        </div>`;
+    })
+    .join('');
+}
+
 function renderSnapshot(snap) {
   latestSnapshot = snap;
-  const { system, hardware, t3, runners, docker, processes, storage } = snap;
+  const { system, hardware, t3, runners, docker, limits, processes, storage } = snap;
 
   // Header
   $('host-badge').textContent = system.host.hostname;
@@ -317,7 +420,8 @@ function renderSnapshot(snap) {
   $('tmp-usage').textContent = tmpFs ? `/tmp ${fmtBytes(tmpFs.usedBytes)} / ${fmtBytes(tmpFs.totalBytes)}` : '/tmp —';
   $('proc-count').textContent = `${processes.totalCount} procs`;
 
-  // GitHub Runners & Docker
+  // AI Provider Limits, GitHub Runners & Docker
+  renderLimits(limits);
   renderRunners(runners);
   renderDocker(docker);
 
@@ -462,6 +566,20 @@ $('btn-refresh-storage').addEventListener('click', async () => {
     await fetch('/api/storage/refresh', { method: 'POST' });
   } finally {
     btn.disabled = false;
+  }
+});
+
+$('btn-refresh-limits').addEventListener('click', async () => {
+  const btn = $('btn-refresh-limits');
+  btn.disabled = true;
+  btn.textContent = 'Refreshing…';
+  try {
+    const res = await fetch('/api/limits/refresh', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok && data.limits) renderLimits(data.limits);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Refresh';
   }
 });
 

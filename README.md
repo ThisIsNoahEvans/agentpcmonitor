@@ -33,6 +33,8 @@ npm run hygiene       # run safe cleanup
 - `GET /api/stats` — full JSON telemetry snapshot + 3-minute history
 - `GET /api/runners` — GitHub Actions self-hosted runner status (org & repo level), jobs, `_work` sizes, and alerts
 - `GET /api/docker` — Docker container counts and `docker system df` summary
+- `GET /api/limits` — AI model provider usage limits (Claude 1/2, Codex, Antigravity 1/2; cached 5m)
+- `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
 - `POST /api/storage/refresh` — rescan directory breakdown
 - `POST /api/storage/cleanup` — run safe storage hygiene (`?dry=1` for dry run)
