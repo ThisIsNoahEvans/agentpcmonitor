@@ -11,18 +11,23 @@ function fmtBytes(b) {
 }
 
 function render(d) {
-  $('wt-meta').textContent = `${d.worktrees.length} worktrees · ${d.orphans.length} orphaned (${fmtBytes(d.orphanBytes)})`;
-  const rows = d.worktrees.slice(0, 40).map((w) => `<tr>
-    <td>${esc(w.project)} / ${esc(w.name.slice(0, 36))}</td>
-    <td class="num">${w.cpuPct.toFixed(1)}%</td><td class="num">${fmtBytes(w.rssBytes)}</td>
-    <td class="num">${fmtBytes(w.sizeBytes)}</td><td>${w.ports.map((p) => `:${p}`).join(' ') || '–'}</td></tr>`).join('');
+  $('wt-meta').textContent = `${d.worktrees.length} worktrees · ${d.orphans.length} orphaned${d.orphans.length ? ` (${fmtBytes(d.orphanBytes)})` : ''}`;
+  const busy = (w) => w.cpuPct > 0 || w.rssBytes > 0 || w.ports.length;
+  // Worktrees with something running first, then by size.
+  const list = [...d.worktrees].sort((a, b) => busy(b) - busy(a) || (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0));
+  const rows = list.slice(0, 60).map((w) => `<tr class="${busy(w) ? '' : 'idle'}">
+    <td title="${esc(`${w.project} / ${w.name}`)}"><b>${esc(w.project)}</b> <span>${esc(w.name)}</span></td>
+    <td class="num">${w.cpuPct ? `${w.cpuPct.toFixed(1)}%` : '–'}</td><td class="num">${w.rssBytes ? fmtBytes(w.rssBytes) : '–'}</td>
+    <td class="num">${w.sizeBytes == null ? '<span class="faint" title="Measuring">…</span>' : fmtBytes(w.sizeBytes)}</td><td>${w.ports.map((p) => `:${p}`).join(' ') || ''}</td></tr>`).join('');
   $('wt-table').innerHTML = rows
-    ? `<table><thead><tr><th>Worktree</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Ports</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? `<table><thead><tr><th>Worktree</th><th class="num">CPU</th><th class="num">RAM</th><th class="num">Disk</th><th>Ports</th></tr></thead><tbody>${rows}</tbody></table>`
     : '<span class="muted">No worktrees</span>';
-  $('wt-orphans').innerHTML = d.orphans.length
-    ? `<div class="sub-head"><h3>Orphans (read-only)</h3></div>${d.orphans.slice(0, 20).map((o) => `<div class="wt-orphan">
-        <b>${esc(o.project)} / ${esc(o.name.slice(0, 36))}</b> · ${fmtBytes(o.sizeBytes)}<br>
-        ${esc(o.reasons.join('; '))}<br><b class="${o.safeToRemove ? 'safe' : 'unsafe'}">${esc(o.hint)}</b></div>`).join('')}`
+  const box = $('wt-orphans');
+  const open = box.querySelector('details')?.open;
+  box.innerHTML = d.orphans.length
+    ? `<details${open ? ' open' : ''}><summary>${d.orphans.length} orphaned worktree${d.orphans.length > 1 ? 's' : ''} · ${fmtBytes(d.orphanBytes)} <span class="faint">(read-only)</span></summary><div class="orphans">${d.orphans.slice(0, 20).map((o) => `<div class="wt-orphan">
+        <b>${esc(o.project)} / ${esc(o.name)}</b> · ${fmtBytes(o.sizeBytes)}<br>
+        <span class="muted">${esc(o.reasons.join('; '))}</span><br><b class="${o.safeToRemove ? 'safe' : 'unsafe'}">${esc(o.hint)}</b></div>`).join('')}</div></details>`
     : '';
 }
 

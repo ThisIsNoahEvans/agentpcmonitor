@@ -1,5 +1,6 @@
-// ETAs on the Storage and AI limits cards. Polls /api/forecasts and renders into
-// its own containers, so the main renderers never overwrite them.
+// ETAs on the Storage and AI limits cards, plus the Storage tab's 7-day root disk chart.
+// Polls /api/forecasts and /api/history and renders into its own containers, so the main
+// renderers never overwrite them.
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function fmtEta(ms) {
@@ -37,6 +38,38 @@ function render(f) {
   }
 }
 
+let trend = null;
+
+// Root disk % over the last week, drawn at the card's real pixel size.
+function drawTrend() {
+  const el = document.getElementById('disk-trend');
+  if (!el || !trend || !el.offsetParent) return;
+  const pts = trend.points || [];
+  const meta = document.getElementById('disk-trend-meta');
+  if (pts.length < 3) {
+    meta.textContent = '';
+    el.innerHTML = '<p class="muted small">Collecting data. The trend appears after a few hours of samples.</p>';
+    return;
+  }
+  const w = el.clientWidth, h = Math.max(80, el.clientHeight);
+  const x0 = 34, x1 = w - 8, top = 6, bottom = h - 18;
+  const to = Date.now(), from = to - 7 * 86_400_000;
+  const x = (t) => x0 + ((t - from) / (to - from)) * (x1 - x0);
+  const y = (p) => bottom - (Math.min(100, Math.max(0, p)) / 100) * (bottom - top);
+  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Root disk usage over 7 days">`;
+  for (const p of [0, 50, 100]) svg += `<line class="grid" x1="${x0}" x2="${x1}" y1="${y(p)}" y2="${y(p)}"/><text x="${x0 - 6}" y="${y(p) + 3}" text-anchor="end">${p}%</text>`;
+  for (let d = 6; d >= 0; d--) {
+    const t = new Date(to - d * 86_400_000).setHours(0, 0, 0, 0);
+    if (t > from) svg += `<line class="grid v" x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${bottom}"/><text x="${x(t)}" y="${h - 4}" text-anchor="middle">${esc(new Date(t).toLocaleDateString([], { weekday: 'short' }))}</text>`;
+  }
+  const line = pts.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  svg += `<polygon fill="var(--disk)" opacity=".12" points="${x(pts[0][0]).toFixed(1)},${bottom} ${line} ${x(pts.at(-1)[0]).toFixed(1)},${bottom}"/>`;
+  svg += `<polyline fill="none" stroke="var(--disk)" stroke-width="1.5" points="${line}"/>`;
+  el.innerHTML = `${svg}</svg>`;
+  const first = pts[0][1], last = pts.at(-1)[1];
+  meta.textContent = `${last.toFixed(0)}% now · ${last >= first ? '+' : ''}${(last - first).toFixed(1)} pts this week`;
+}
+
 async function poll() {
   try {
     const res = await fetch('/api/forecasts', { cache: 'no-store' });
@@ -44,7 +77,16 @@ async function poll() {
   } catch {
     // keep whatever is shown
   }
+  try {
+    const res = await fetch('/api/history?metric=disk&range=7d', { cache: 'no-store' });
+    if (res.ok) { trend = await res.json(); drawTrend(); }
+  } catch {
+    // keep whatever is shown
+  }
 }
+
+const trendEl = document.getElementById('disk-trend');
+if (trendEl) new ResizeObserver(() => requestAnimationFrame(drawTrend)).observe(trendEl);
 
 poll();
 setInterval(poll, 60_000);
