@@ -95,13 +95,12 @@ function ring(pct, label, resetIso) {
   const col = pct == null ? '#3a4152' : level(pct) || C.ok;
   return `<div class="ring">
     <svg viewBox="0 0 100 100">
-      <circle cx="50" cy="50" r="${r}" fill="none" stroke="#232a38" stroke-width="9"/>
-      <circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="9" stroke-linecap="round"
+      <circle cx="50" cy="50" r="${r}" fill="none" stroke="#232a38" stroke-width="11"/>
+      <circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round"
         stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - v / 100)).toFixed(1)}" transform="rotate(-90 50 50)"/>
-      <text x="50" y="50" text-anchor="middle" dominant-baseline="central" fill="#e8ebf2" font-size="22" font-weight="700">${pct == null ? '–' : `${Math.round(pct)}%`}</text>
+      <text x="50" y="50" text-anchor="middle" dominant-baseline="central" fill="#e8ebf2" font-size="${v >= 100 ? 22 : 26}" font-weight="700">${pct == null ? '–' : `${Math.round(pct)}%`}</text>
     </svg>
-    <span class="rl">${label}</span>
-    <span class="rr">${esc(resetIn(resetIso) || '—')}</span>
+    <div class="rt"><span class="rl">${label}</span><span class="rr">${esc(resetIn(resetIso) || '—')}</span></div>
   </div>`;
 }
 
