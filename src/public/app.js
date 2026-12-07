@@ -91,9 +91,117 @@ function renderProcesses() {
     .join('');
 }
 
+function fmtRelative(iso) {
+  if (!iso) return '—';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function renderRunners(runnersData) {
+  const pill = $('runners-pill');
+  const meta = $('runners-meta');
+  const countBadge = $('runners-count-badge');
+  const workBadge = $('runners-work-badge');
+  const alertsEl = $('runners-alerts');
+  const body = $('runners-body');
+
+  if (!runnersData || !runnersData.runners) {
+    pill.textContent = 'Runners: —';
+    pill.className = 'pill pill-muted';
+    return;
+  }
+
+  const { runners, summary, alerts } = runnersData;
+  const hasError = alerts.some((a) => a.severity === 'error');
+  const hasWarn = alerts.some((a) => a.severity === 'warn');
+
+  if (summary.total === 0) {
+    pill.textContent = 'Runners: none';
+    pill.className = 'pill pill-muted';
+  } else {
+    pill.textContent = `Runners: ${summary.active}/${summary.total} · ${summary.busy} busy`;
+    pill.className = `pill ${hasError ? 'pill-err' : hasWarn ? 'pill-warn' : 'pill-ok'}`;
+  }
+
+  countBadge.textContent = `${summary.active}/${summary.total} active`;
+  workBadge.textContent = `_work ${fmtBytes(summary.totalWorkBytes)}`;
+  meta.textContent =
+    summary.total > 0
+      ? `${summary.busy} busy · ${summary.total - summary.busy} idle · auto-discovered from ~/actions-runner/*/.runner`
+      : 'No runners found in ~/actions-runner/*/.runner';
+
+  if (alerts.length > 0) {
+    alertsEl.classList.remove('hidden');
+    alertsEl.innerHTML = alerts
+      .map(
+        (a) =>
+          `<div class="banner ${a.severity === 'error' ? 'error' : 'warn'}">${escapeHtml(a.message)}</div>`
+      )
+      .join('');
+  } else {
+    alertsEl.classList.add('hidden');
+    alertsEl.innerHTML = '';
+  }
+
+  if (!runners.length) {
+    body.innerHTML = '<tr><td colspan="6" class="empty">No self-hosted runners configured</td></tr>';
+    return;
+  }
+
+  body.innerHTML = runners
+    .map((r) => {
+      const svcTag = r.service.active
+        ? `<span class="state-tag state-ok">active</span>`
+        : `<span class="state-tag state-err">${escapeHtml(r.service.activeState)}</span>`;
+      const restartNote =
+        r.service.nRestarts > 0 || r.journalErrorCount > 0
+          ? `<span class="job-sub warn-text">${r.service.nRestarts} restarts · ${r.journalErrorCount} err(24h)</span>`
+          : `<span class="job-sub">0 restarts</span>`;
+
+      const busyTag = r.busy
+        ? `<span class="state-tag state-busy">busy</span>`
+        : `<span class="state-tag state-idle">idle</span>`;
+      const ghNote = r.github
+        ? `<span class="job-sub">GH: ${escapeHtml(r.github.status)}${r.github.busy ? ' · busy' : ''}</span>`
+        : '';
+
+      let jobCell = '<span class="job-sub">No jobs logged yet</span>';
+      if (r.busy && r.currentJob) {
+        const lastNote = r.lastJob
+          ? `Last: ${r.lastJob.name} (${r.lastJob.result}, ${fmtRelative(r.lastJob.finishedAt)})`
+          : '';
+        jobCell = `<strong>${escapeHtml(r.currentJob)}</strong><span class="job-sub">${escapeHtml(lastNote)}</span>`;
+      } else if (r.lastJob) {
+        const resClass = r.lastJob.result.toLowerCase() === 'succeeded' ? '' : 'warn-text';
+        jobCell = `<span>${escapeHtml(r.lastJob.name)}</span><span class="job-sub ${resClass}">${escapeHtml(r.lastJob.result)} · ${fmtRelative(r.lastJob.finishedAt)}${r.recentFailures > 0 ? ` · ${r.recentFailures} failed` : ''}</span>`;
+      }
+
+      const workClass = r.workWarn ? 'num warn-text' : 'num';
+
+      return `
+        <tr>
+          <td>
+            <strong>${escapeHtml(r.name)}</strong>
+            <span class="job-sub mono">${escapeHtml(r.repo || r.agentName)}</span>
+          </td>
+          <td>${svcTag}${restartNote}</td>
+          <td>${busyTag}${ghNote}</td>
+          <td>${jobCell}</td>
+          <td class="${workClass}">${fmtBytes(r.workBytes)}</td>
+          <td class="num">${fmtBytes(r.service.memoryBytes)}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
 function renderSnapshot(snap) {
   latestSnapshot = snap;
-  const { system, hardware, t3, processes, storage } = snap;
+  const { system, hardware, t3, runners, processes, storage } = snap;
 
   // Header
   $('host-badge').textContent = system.host.hostname;
@@ -156,6 +264,9 @@ function renderSnapshot(snap) {
   $('disk-io').textContent = `${fmtRate(system.diskIo.readBytesPerSec)} / ${fmtRate(system.diskIo.writeBytesPerSec)}`;
   $('tmp-usage').textContent = tmpFs ? `/tmp ${fmtBytes(tmpFs.usedBytes)} / ${fmtBytes(tmpFs.totalBytes)}` : '/tmp —';
   $('proc-count').textContent = `${processes.totalCount} procs`;
+
+  // GitHub Runners
+  renderRunners(runners);
 
   // T3 Code
   $('t3-service-meta').textContent = `PID ${t3.service.mainPid || '—'} · ${fmtBytes(t3.service.memoryBytes)} RAM · ${t3.service.tasks} tasks · ${t3.service.cpuTimeSec}s CPU`;

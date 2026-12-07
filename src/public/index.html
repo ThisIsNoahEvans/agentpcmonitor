@@ -20,6 +20,7 @@
       </div>
     </div>
     <div class="topbar-right">
+      <div id="runners-pill" class="pill pill-muted">Runners: —</div>
       <div id="t3-pill" class="pill pill-muted">T3 Code: —</div>
       <div id="live-pill" class="pill pill-live"><span class="dot"></span><span id="live-text">Connecting</span></div>
     </div>
@@ -111,6 +112,40 @@
           <span id="proc-count" class="mono">— procs</span>
         </div>
       </article>
+    </section>
+
+    <!-- GitHub Actions Self-Hosted Runners -->
+    <section class="card" id="runners-section">
+      <div class="card-head">
+        <div>
+          <h2>GitHub Runners</h2>
+          <div id="runners-meta" class="subline">Discovering ~/actions-runner/*/.runner…</div>
+        </div>
+        <div class="btn-group">
+          <span id="runners-work-badge" class="badge">_work —</span>
+          <span id="runners-count-badge" class="badge">0 runners</span>
+        </div>
+      </div>
+
+      <div id="runners-alerts" class="alert-stack hidden"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Runner</th>
+              <th>Service</th>
+              <th>State</th>
+              <th>Current / Last Job</th>
+              <th class="num">_work</th>
+              <th class="num">RAM</th>
+            </tr>
+          </thead>
+          <tbody id="runners-body">
+            <tr><td colspan="6" class="empty">No self-hosted runners configured</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- T3 Code + Storage -->

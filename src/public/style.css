@@ -522,4 +522,41 @@ tr:last-child td { border-bottom: none; }
   color: var(--red);
 }
 
+.banner.warn {
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: var(--amber);
+}
+
+.alert-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.state-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.state-ok { background: rgba(52, 211, 153, 0.14); color: var(--green); }
+.state-busy { background: rgba(56, 189, 248, 0.16); color: var(--accent); }
+.state-idle { background: rgba(139, 155, 180, 0.15); color: var(--muted); }
+.state-warn { background: rgba(251, 191, 36, 0.15); color: var(--amber); }
+.state-err { background: rgba(248, 113, 113, 0.16); color: var(--red); }
+
+.job-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.warn-text { color: var(--amber); font-weight: 600; }
+
 .hidden { display: none; }

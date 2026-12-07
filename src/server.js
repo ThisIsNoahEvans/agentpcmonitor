@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectHardware } from './collectors/hardware.js';
 import { collectProcesses } from './collectors/processes.js';
+import { collectRunners } from './collectors/runners.js';
 import { collectStorage, refreshStorageBreakdown, runSafeCleanup } from './collectors/storage.js';
 import { collectSystem } from './collectors/system.js';
 import { collectT3 } from './collectors/t3.js';
@@ -30,10 +31,11 @@ function extractCpuTemp(sensors) {
 }
 
 async function sampleOnce() {
-  const [system, hardware, t3, processes, storage] = await Promise.all([
+  const [system, hardware, t3, runners, processes, storage] = await Promise.all([
     collectSystem(),
     collectHardware(),
     collectT3(),
+    collectRunners(),
     collectProcesses(15),
     collectStorage(),
   ]);
@@ -47,6 +49,7 @@ async function sampleOnce() {
     system,
     hardware,
     t3,
+    runners,
     processes,
     storage,
   };
@@ -66,6 +69,8 @@ async function sampleOnce() {
     diskReadBps: system.diskIo.readBytesPerSec,
     diskWriteBps: system.diskIo.writeBytesPerSec,
     agents: t3.agents.length,
+    runnersBusy: runners.summary.busy,
+    runnersTotal: runners.summary.total,
     rootDiskPct: rootFs ? rootFs.usedPct : null,
   };
 
@@ -140,6 +145,11 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/stats') {
     if (!latestSnapshot) await sampleOnce();
     return sendJson(res, 200, { snapshot: latestSnapshot, history });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/runners') {
+    if (!latestSnapshot) await sampleOnce();
+    return sendJson(res, 200, latestSnapshot.runners);
   }
 
   if (req.method === 'GET' && pathname === '/api/stream') {
