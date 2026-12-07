@@ -18,7 +18,7 @@ No authentication is required — intended for local / LAN use.
 Unit files live in `systemd/` and can be installed into `~/.config/systemd/user/`:
 
 - `agentpcmonitor.service` — keeps the dashboard running on port `3780`
-- `t3-storage-hygiene.timer` / `.service` — runs `scripts/storage-hygiene.py` every 6 hours to clean orphaned `/var/tmp/t3-tmp/claude-1000/*` worktree temp directories, stale `node-compile-cache` files, inactive build/package caches, and idle GitHub Actions runner `_work/<repo>/` checkouts, `_work/_temp`, old `_diag/` logs (>14d), and superseded `_dl/*.tar.gz` archives (never touching busy runners or runner config/credentials).
+- `t3-storage-hygiene.timer` / `.service` — runs `scripts/storage-hygiene.py` every 6 hours to clean orphaned `/var/tmp/t3-tmp/claude-1000/*` worktree temp directories, stale `node-compile-cache` files, inactive build/package caches, idle GitHub Actions runner `_work/<repo>/` checkouts, `_work/_temp`, old `_diag/` logs (>14d), superseded `_dl/*.tar.gz` archives, and (only when no runner is busy) `docker builder prune -f --filter until=72h` + `docker image prune -f`. Never touches busy runners, runner config/credentials, Docker volumes, `~/Android/Sdk`, or `~/.local/share/jdk`.
 
 ## Manual Storage Hygiene
 
@@ -31,7 +31,8 @@ npm run hygiene       # run safe cleanup
 
 - `GET /api/health` — service health & uptime
 - `GET /api/stats` — full JSON telemetry snapshot + 3-minute history
-- `GET /api/runners` — GitHub Actions self-hosted runner status, jobs, `_work` sizes, and alerts
+- `GET /api/runners` — GitHub Actions self-hosted runner status (org & repo level), jobs, `_work` sizes, and alerts
+- `GET /api/docker` — Docker container counts and `docker system df` summary
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
 - `POST /api/storage/refresh` — rescan directory breakdown
 - `POST /api/storage/cleanup` — run safe storage hygiene (`?dry=1` for dry run)

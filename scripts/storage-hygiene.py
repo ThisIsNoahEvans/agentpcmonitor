@@ -14,6 +14,10 @@ Only removes clearly orphaned/stale temporary and cache files:
      - Cleans _work/_tool/* ONLY when root disk usage >= 80%
      - Cleans _diag/*.log older than 14 days (never current day)
      - Cleans ~/actions-runner/_dl/*.tar.gz strictly older than installed runner version
+  7. Docker (only when NO runner is busy):
+     - Runs `docker builder prune -f --filter until=72h` and `docker image prune -f`
+     - NEVER runs `docker system prune -a` or volume pruning
+  Never touches ~/Android/Sdk or ~/.local/share/jdk.
 """
 
 import argparse
@@ -285,6 +289,65 @@ def clean_github_runners(
     return freed
 
 
+def parse_docker_size(text: str) -> int:
+    m = re.search(r"Total reclaimed space:\s*([\d.]+)\s*([kKmMgGtT]?i?[bB])", text)
+    if not m:
+        return 0
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    mult = {
+        "B": 1,
+        "KB": 1000,
+        "KIB": 1024,
+        "MB": 1000**2,
+        "MIB": 1024**2,
+        "GB": 1000**3,
+        "GIB": 1024**3,
+        "TB": 1000**4,
+        "TIB": 1024**4,
+    }.get(unit, 1)
+    return int(val * mult)
+
+
+def any_runner_busy(procs: list[tuple[int, str]]) -> bool:
+    if not RUNNERS_ROOT.is_dir():
+        return False
+    for entry in RUNNERS_ROOT.iterdir():
+        if entry.is_dir() and not entry.name.startswith("_") and (entry / ".runner").is_file():
+            if is_runner_busy(entry, procs):
+                return True
+    return False
+
+
+def clean_docker(
+    dry_run: bool,
+    procs: list[tuple[int, str]],
+    actions: list[dict],
+) -> int:
+    if not shutil.which("docker"):
+        return 0
+    if any_runner_busy(procs):
+        return 0
+
+    if dry_run:
+        return 0
+
+    freed = 0
+    for cat, cmd in (
+        ("docker-builder-prune", ["docker", "builder", "prune", "-f", "--filter", "until=72h"]),
+        ("docker-image-prune", ["docker", "image", "prune", "-f"]),
+    ):
+        try:
+            out = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT, timeout=60)
+            sz = parse_docker_size(out)
+            if sz > 0:
+                freed += sz
+                actions.append({"category": cat, "path": " ".join(cmd), "bytes": sz})
+        except Exception:
+            pass
+    return freed
+
+
 def run_hygiene(dry_run: bool = False) -> dict:
     now = time.time()
     procs = get_running_processes()
@@ -402,6 +465,9 @@ def run_hygiene(dry_run: bool = False) -> dict:
 
     # 6. Idle GitHub Actions self-hosted runners
     total_freed += clean_github_runners(dry_run, now, procs, actions)
+
+    # 7. Safe Docker prune (only when NO runner is busy; never -a or volumes)
+    total_freed += clean_docker(dry_run, procs, actions)
 
     return {
         "dryRun": dry_run,
