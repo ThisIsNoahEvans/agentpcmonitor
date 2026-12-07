@@ -249,8 +249,11 @@ function renderSnapshot(snap) {
     $('gpu-name').textContent = 'No NVIDIA GPU detected';
   }
 
-  // Root SSD & I/O
+  // Storage & I/O
   const rootFs = storage.filesystems.find((f) => f.mount === '/');
+  const nvmeFs =
+    storage.filesystems.find((f) => f.mount === '/mnt/ubuntu-dev') ||
+    storage.filesystems.find((f) => f.mount !== '/' && f.filesystem.startsWith('/dev/nvme'));
   const tmpFs = storage.filesystems.find((f) => f.mount === '/tmp');
   if (rootFs) {
     $('disk-pct').textContent = `${rootFs.usedPct.toFixed(1)}%`;
@@ -259,6 +262,16 @@ function renderSnapshot(snap) {
     const bar = $('disk-bar');
     bar.style.width = `${Math.min(100, rootFs.usedPct)}%`;
     bar.className = `bar-fill ${barColorClass(rootFs.usedPct)}`;
+  }
+  const nvmeRow = $('nvme-row');
+  if (nvmeFs && nvmeRow) {
+    nvmeRow.style.display = '';
+    const nvmeBar = $('nvme-bar');
+    nvmeBar.style.width = `${Math.min(100, nvmeFs.usedPct)}%`;
+    nvmeBar.className = `bar-fill ${barColorClass(nvmeFs.usedPct)}`;
+    $('nvme-text').textContent = `${fmtBytes(nvmeFs.usedBytes)} / ${fmtBytes(nvmeFs.totalBytes)} (${nvmeFs.usedPct.toFixed(0)}%)`;
+  } else if (nvmeRow) {
+    nvmeRow.style.display = 'none';
   }
   $('net-io').textContent = `${fmtRate(system.network.rxBytesPerSec)} / ${fmtRate(system.network.txBytesPerSec)}`;
   $('disk-io').textContent = `${fmtRate(system.diskIo.readBytesPerSec)} / ${fmtRate(system.diskIo.writeBytesPerSec)}`;

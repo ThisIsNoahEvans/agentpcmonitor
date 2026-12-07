@@ -89,7 +89,7 @@
 
       <article class="card kpi-card">
         <div class="card-head">
-          <span class="card-title">Root SSD &amp; I/O</span>
+          <span class="card-title">Storage &amp; I/O</span>
           <span id="disk-avail" class="badge">— avail</span>
         </div>
         <div class="kpi-main">
@@ -97,6 +97,11 @@
           <span id="disk-ratio" class="kpi-unit">— / —</span>
         </div>
         <div class="bar-track bar-lg"><div id="disk-bar" class="bar-fill bar-cyan" style="width:0%"></div></div>
+        <div class="mini-bar-row" id="nvme-row" style="display:none">
+          <span class="mini-label">NVMe</span>
+          <div class="bar-track"><div id="nvme-bar" class="bar-fill bar-cyan" style="width:0%"></div></div>
+          <span id="nvme-text" class="mono mini-val">—</span>
+        </div>
         <div class="io-grid">
           <div class="io-item">
             <span class="io-label">Net ↓ / ↑</span>

@@ -16,6 +16,7 @@ let breakdownInFlight = null;
 async function collectFilesystems() {
   try {
     const { stdout } = await execFileAsync('df', ['-B1', '-T'], { timeout: 3000 });
+    const byDevice = new Map();
     const filesystems = [];
     for (const line of stdout.split('\n').slice(1)) {
       const parts = line.trim().split(/\s+/);
@@ -27,7 +28,7 @@ async function collectFilesystems() {
       const total = Number(totalStr) || 0;
       const used = Number(usedStr) || 0;
       const avail = Number(availStr) || 0;
-      filesystems.push({
+      const entry = {
         filesystem: fsName,
         type: fstype,
         mount,
@@ -35,14 +36,28 @@ async function collectFilesystems() {
         usedBytes: used,
         availBytes: avail,
         usedPct: total > 0 ? Number(((used / total) * 100).toFixed(1)) : Number(pctStr.replace('%', '')) || 0,
-      });
+      };
+      if (fsName.startsWith('/dev/')) {
+        const existing = byDevice.get(fsName);
+        if (
+          !existing ||
+          mount === '/' ||
+          mount === '/mnt/ubuntu-dev' ||
+          (existing.mount !== '/' && existing.mount !== '/mnt/ubuntu-dev' && mount.length < existing.mount.length)
+        ) {
+          byDevice.set(fsName, entry);
+        }
+      } else {
+        filesystems.push(entry);
+      }
     }
-    // Sort `/` first, then `/tmp`, then others
+    filesystems.push(...byDevice.values());
+    // Sort `/` first, then `/mnt/ubuntu-dev`, then `/tmp`, then others
     filesystems.sort((a, b) => {
-      if (a.mount === '/') return -1;
-      if (b.mount === '/') return 1;
-      if (a.mount === '/tmp') return -1;
-      if (b.mount === '/tmp') return 1;
+      const rank = (m) => (m === '/' ? 0 : m === '/mnt/ubuntu-dev' ? 1 : m === '/tmp' ? 2 : 3);
+      const ra = rank(a.mount);
+      const rb = rank(b.mount);
+      if (ra !== rb) return ra - rb;
       return b.totalBytes - a.totalBytes;
     });
     return filesystems;
