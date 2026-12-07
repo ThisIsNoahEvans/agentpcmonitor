@@ -14,6 +14,7 @@ const execFileAsync = promisify(execFile);
 const CLK_TCK = 100;
 const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(os.homedir(), '.t3');
 export const WORKTREES_ROOT = path.join(T3_HOME, 'worktrees');
+const STATE_DB = expandHome(process.env.T3_STATE_DB) || path.join(T3_HOME, 'userdata', 'statev2.sqlite');
 const STALE_DAYS = Number(process.env.WORKTREE_STALE_DAYS) || 14;
 const GIT_TTL_MS = 60_000;
 const DU_TTL_MS = 10 * 60_000;
@@ -33,6 +34,8 @@ export function mapCwdToWorktree(cwd, root = WORKTREES_ROOT) {
 export function evaluateOrphan(info, { staleDays = STALE_DAYS } = {}) {
   const reasons = [];
   if (info.active) return { orphan: false, reasons, safeToRemove: false, hint: 'In use by running processes' };
+  if (info.liveThread === true) return { orphan: false, reasons, safeToRemove: false, hint: 'In use by a T3 thread' };
+  if (info.liveThread === false) reasons.push('no matching live T3 thread');
   if (info.branchMerged) reasons.push('branch merged into default branch');
   if (info.detached) reasons.push('detached HEAD');
   if (info.ageDays != null && info.ageDays >= staleDays) reasons.push(`untouched for ${Math.floor(info.ageDays)} days`);
@@ -188,13 +191,30 @@ async function listWorktrees(root) {
   return out;
 }
 
+// Null means unknown, not an empty inventory: never infer orphanhood on DB failure.
+export async function readLiveThreadPaths(dbPath = STATE_DB) {
+  let db;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db.prepare(`SELECT json_extract(payload_json, '$.worktreePath') AS path
+      FROM orchestration_v2_projection_threads
+      WHERE archived_at IS NULL AND deleted_at IS NULL`).all();
+    return new Set(rows.map((r) => r.path).filter((p) => typeof p === 'string' && path.isAbsolute(p)).map((p) => path.resolve(p)));
+  } catch {
+    return null;
+  } finally {
+    if (db) db.close();
+  }
+}
+
 let cache = { at: 0, data: null, pending: null };
 
 export async function collectWorktrees({ root = WORKTREES_ROOT, maxAgeMs = COLLECT_TTL_MS } = {}) {
   if (cache.data && Date.now() - cache.at < maxAgeMs) return cache.data;
   if (cache.pending) return cache.pending;
   cache.pending = (async () => {
-    const [list, usage] = await Promise.all([listWorktrees(root), Promise.resolve(scanProcessesByWorktree(root))]);
+    const [list, usage, liveThreads] = await Promise.all([listWorktrees(root), Promise.resolve(scanProcessesByWorktree(root)), readLiveThreadPaths()]);
     const now = Date.now();
     const rows = list.map((w) => {
       const key = `${w.project}/${w.name}`;
@@ -206,13 +226,14 @@ export async function collectWorktrees({ root = WORKTREES_ROOT, maxAgeMs = COLLE
       if (g.lastCommitTs) mtime = Math.max(mtime, g.lastCommitTs * 1000);
       const ageDays = mtime ? (now - mtime) / 86_400_000 : null;
       const active = !!u && u.procs > 0;
-      const orphan = evaluateOrphan({ active, ageDays, ...g });
+      const liveThread = liveThreads === null ? null : liveThreads.has(path.resolve(w.dir));
+      const orphan = evaluateOrphan({ active, liveThread, ageDays, ...g });
       return {
         key, project: w.project, name: w.name, branch: g.branch || null,
         cpuPct: Number((u?.cpuPct || 0).toFixed(1)), rssBytes: u?.rssBytes || 0, procs: u?.procs || 0,
         ports: u ? [...u.ports].sort((a, b) => a - b) : [], sizeBytes: sizeBytes ?? null,
         clean: g.clean ?? null, unpushed: g.unpushed ?? null, ageDays: ageDays == null ? null : Number(ageDays.toFixed(1)),
-        active, ...orphan,
+        active, liveThread, ...orphan,
       };
     });
     rows.sort((a, b) => b.cpuPct - a.cpuPct || b.rssBytes - a.rssBytes || (b.sizeBytes || 0) - (a.sizeBytes || 0));
