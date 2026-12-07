@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluateOrphan, mapCwdToWorktree, parseListeningSockets } from '../src/collectors/worktrees.js';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { evaluateOrphan, mapCwdToWorktree, parseListeningSockets, readLiveThreadPaths } from '../src/collectors/worktrees.js';
 
 const ROOT = '/home/u/.t3/worktrees';
 
@@ -52,4 +56,32 @@ test('parseListeningSockets keeps only LISTEN sockets', () => {
    0: 0100007F:0CCB 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1 0 100 0 0 10 0
    1: 0100007F:D000 0100007F:0CCB 01 00000000:00000000 00:00000000 00000000  1000        0 999 1 0 100 0 0 10 0`;
   assert.deepEqual(parseListeningSockets(text), [{ port: 3275, inode: '12345' }]);
+});
+
+test('thread state protects live worktrees and identifies missing threads', () => {
+  const base = { active: false, clean: true, unpushed: 0 };
+  assert.equal(evaluateOrphan({ ...base, liveThread: true, ageDays: 90 }).orphan, false);
+  assert.deepEqual(evaluateOrphan({ ...base, liveThread: false }).reasons, ['no matching live T3 thread']);
+  assert.equal(evaluateOrphan({ ...base, liveThread: null }).orphan, false);
+  assert.equal(evaluateOrphan({ ...base, liveThread: false, active: true }).safeToRemove, false);
+});
+
+test('thread inventory excludes archived and deleted threads and fails closed', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'worktree-threads-'));
+  try {
+    const dbPath = path.join(dir, 'state.sqlite');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE orchestration_v2_projection_threads (payload_json TEXT, archived_at TEXT, deleted_at TEXT)');
+    const insert = db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?)');
+    for (const [name, archived, deleted] of [['live', null, null], ['archived', 'date', null], ['deleted', null, 'date'], ['shared', 'date', null], ['shared', null, null]]) {
+      insert.run(JSON.stringify({ worktreePath: `/trees/${name}` }), archived, deleted);
+    }
+    db.close();
+    assert.deepEqual(await readLiveThreadPaths(dbPath), new Set(['/trees/live', '/trees/shared']));
+    assert.equal(await readLiveThreadPaths(path.join(dir, 'missing.sqlite')), null);
+    const bad = new DatabaseSync(dbPath);
+    bad.exec('DROP TABLE orchestration_v2_projection_threads');
+    bad.close();
+    assert.equal(await readLiveThreadPaths(dbPath), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
