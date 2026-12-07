@@ -1,6 +1,7 @@
 {
   "name": "agentpcmonitor",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Local system, GPU, storage, and T3 Code agent telemetry dashboard",
   "type": "module",
   "scripts": {

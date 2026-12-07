@@ -111,3 +111,7 @@ npm test
 - `src/public/`: the dashboard front end and service worker
 - `scripts/storage-hygiene.py`: cleanup script
 - `test/`: `node --test` suites
+
+## License
+
+[MIT](LICENSE)
