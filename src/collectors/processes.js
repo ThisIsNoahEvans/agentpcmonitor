@@ -7,23 +7,25 @@ export async function collectProcesses(limit = 15) {
   try {
     const { stdout } = await execFileAsync(
       'ps',
-      ['-eo', 'pid=,user=,pcpu=,pmem=,rss=,comm=,args=', '--sort=-pcpu'],
+      ['-eo', 'pid=,ppid=,user=,pcpu=,pmem=,rss=,comm=,args=', '--sort=-pcpu'],
       { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
     );
     const rows = [];
     for (const line of stdout.split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/);
       if (!m) continue;
       const pid = Number(m[1]);
-      if (pid === process.pid) continue;
+      // Skip the monitor and its own short-lived helpers (nvidia-smi, ps, agy, du…),
+      // whose lifetime-averaged %CPU from ps reads as a misleading ~100%.
+      if (pid === process.pid || Number(m[2]) === process.pid) continue;
       rows.push({
         pid,
-        user: m[2],
-        cpuPct: Number(m[3]),
-        memPct: Number(m[4]),
-        rssBytes: Number(m[5]) * 1024,
-        comm: m[6],
-        cmd: m[7].slice(0, 140),
+        user: m[3],
+        cpuPct: Number(m[4]),
+        memPct: Number(m[5]),
+        rssBytes: Number(m[6]) * 1024,
+        comm: m[7],
+        cmd: m[8].slice(0, 140),
       });
     }
     const topCpu = rows.slice(0, limit);
