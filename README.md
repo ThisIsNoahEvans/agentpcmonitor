@@ -15,6 +15,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
 - **Docker:** container counts, health and `docker system df`.
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
+- **History:** CPU, RAM, GPU, disk and I/O trends over 1h to 30d. Click a CPU, Memory, GPU or Disk card for the detail view and range picker.
 - **Alerts:** Web Push to your phone or desktop, with per-device categories.
 - Live updates over Server-Sent Events, installable as a PWA.
 
@@ -74,6 +75,10 @@ The digest time is `APM_DIGEST_TIME` (`HH:MM`, default `08:00`, `off` disables) 
 
 Notifications are sent from this PC, so none can arrive while it is off or has no internet. Keys, subscriptions and alert history are in `~/.local/share/agentpcmonitor/` (`APM_DATA_DIR`).
 
+## Metrics history
+
+History is stored in `$APM_DATA_DIR/history/` as three small NDJSON files: 5-second points for the last hour, 1-minute points for 24 hours and 15-minute points for 30 days. Retention is set with `APM_HISTORY_FINE_HOURS`, `APM_HISTORY_MEDIUM_HOURS` and `APM_HISTORY_COARSE_DAYS`, and `APM_HISTORY=off` disables it. Each file is rewritten once it reaches 1.5x its capacity, so the defaults never exceed about 1.5 MB in total. Corrupt lines are skipped and the file is repaired on start. Up to 5 seconds of data can be lost on a crash.
+
 ## Storage hygiene service
 
 Also in `systemd/`:
@@ -116,6 +121,7 @@ npm test
 - `GET /api/stats` — full JSON telemetry snapshot + 3-minute history
 - `GET /api/runners` — GitHub Actions self-hosted runner status (org & repo level), jobs, `_work` sizes, and alerts
 - `GET /api/docker` — Docker container counts and `docker system df` summary
+- `GET /api/history?metric=cpu&range=24h` — downsampled history (metrics: `cpu mem swap gpu gpuMem gpuTemp cpuTemp disk rx tx diskRead diskWrite agents`; ranges: `1h 24h 7d 30d`)
 - `GET /api/limits` — AI provider usage limits (cached 5m)
 - `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
@@ -128,6 +134,7 @@ npm test
 
 - `src/server.js`: HTTP server, API and SSE stream
 - `src/collectors/`: one module per data source
+- `src/history/`: tiered NDJSON metrics history
 - `src/notify/`: alert rules, engine, Web Push and storage
 - `src/public/`: the dashboard front end and service worker
 - `scripts/storage-hygiene.py`: cleanup script
