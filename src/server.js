@@ -16,6 +16,7 @@ import { collectStorage, refreshStorageBreakdown, runSafeCleanup, setOnCleanupHo
 import { collectSystem } from './collectors/system.js';
 import { queryUserUnits } from './collectors/systemdUnits.js';
 import { collectT3 } from './collectors/t3.js';
+import { collectWorktrees } from './collectors/worktrees.js';
 import { createNotifier } from './notify/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -250,6 +251,7 @@ const STATIC_FILES = new Map([
   ['/style.css', path.join(PUBLIC_DIR, 'style.css')],
   ['/app.js', path.join(PUBLIC_DIR, 'app.js')],
   ['/alerts.js', path.join(PUBLIC_DIR, 'alerts.js')],
+  ['/worktrees.js', path.join(PUBLIC_DIR, 'worktrees.js')],
   ['/sw.js', path.join(PUBLIC_DIR, 'sw.js')],
   ['/manifest.webmanifest', path.join(PUBLIC_DIR, 'manifest.webmanifest')],
   ['/icon.svg', ICON_PATH],
@@ -388,6 +390,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/stats') {
     await ensureFreshSnapshot(true);
     return sendJson(req, res, 200, { snapshot: latestSnapshot, history, revs: { ...sectionRevs } });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/worktrees') {
+    return sendJson(req, res, 200, await collectWorktrees());
   }
 
   if (req.method === 'GET' && pathname === '/api/runners') {
