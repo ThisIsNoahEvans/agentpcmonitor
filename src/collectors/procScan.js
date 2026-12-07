@@ -9,12 +9,6 @@ const PAGE_SIZE = 4096;
 const CLK_TCK = 100;
 const HOME_DIR = process.env.HOME || os.homedir() || '/home/noah';
 
-// Antigravity account dirs under ~/.t3/userdata/providers/antigravity/<hash>
-const AG_ACCOUNTS = [
-  ['ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32', 'Antigravity 1 · NJM'],
-  ['6366cc49152c60b904e080a47f687ba41590d5bbafc2bb7ed681889cb5a10318', 'Antigravity 2 · NJE'],
-];
-
 // Candidate comm names that might be a T3 agent or GitHub Actions worker
 const AGENT_OR_WORKER_COMMS = new Set([
   'claude',
@@ -92,25 +86,29 @@ function readEnv(pid) {
   }
 }
 
-function resolveAccount(pid, provider, args) {
+function resolveAccount(pid, provider, args, accounts = []) {
   const env = readEnv(pid);
   const get = (k) => env.find((e) => e.startsWith(`${k}=`))?.slice(k.length + 1);
+  const ofKind = (kind) => accounts.filter((a) => a.kind === kind);
+  const tilde = (p) => p.replace(HOME_DIR, '~');
   if (provider === 'Claude') {
     const dir = (get('CLAUDE_CONFIG_DIR') || `${HOME_DIR}/.claude`).replace(/\/+$/, '');
-    if (dir === `${HOME_DIR}/.claude`) return 'Claude 1';
-    if (dir === `${HOME_DIR}/.claude2`) return 'Claude 2';
-    return dir.replace(HOME_DIR, '~');
+    const hit = ofKind('claude').find((a) => a.homeDir === dir);
+    return { account: hit?.label || tilde(dir), color: hit?.color || null };
   }
   if (provider === 'Codex') {
-    const codexHome = get('CODEX_HOME');
-    return codexHome ? codexHome.replace(HOME_DIR, '~') : 'Codex';
+    const dir = (get('CODEX_HOME') || `${HOME_DIR}/.codex`).replace(/\/+$/, '');
+    const hit = ofKind('codex').find((a) => a.homeDir === dir);
+    return { account: hit?.label || tilde(dir), color: hit?.color || null };
   }
   if (provider === 'Antigravity') {
     const hay = `${env.join(' ')} ${args}`;
-    const hit = AG_ACCOUNTS.find(([hash]) => hay.includes(hash));
-    return hit ? hit[1] : 'Antigravity (unknown)';
+    const hit = ofKind('antigravity').find((a) => a.hash && hay.includes(a.hash));
+    return { account: hit?.label || 'Antigravity (unknown)', color: hit?.color || null };
   }
-  return null;
+  const named = accounts.filter((a) => a.provider === provider);
+  if (named.length === 1) return { account: named[0].label, color: named[0].color || null };
+  return { account: null, color: null };
 }
 
 function classifyProvider(comm, args) {
@@ -151,7 +149,7 @@ export function parseProcStat(content) {
   return { pid, ppid, comm, cpuTicks: utime + stime, startTime, rssBytes: rssPages * PAGE_SIZE };
 }
 
-export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem() } = {}) {
+export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem(), accounts = [] } = {}) {
   const now = Date.now();
   const uptimeTicks = os.uptime() * CLK_TCK;
   let entries;
@@ -206,6 +204,8 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem() } = {}
         checkedSpecial: false,
         provider: null,
         account: null,
+        color: null,
+        accountsKey: '',
         model: null,
         isWorker: false,
         cwd: '',
@@ -223,7 +223,6 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem() } = {}
         cached.provider = classifyProvider(p.comm, cached.cmdline);
         cached.isWorker = p.comm === 'Runner.Worker' || cached.cmdline.includes('Runner.Worker');
         if (cached.provider) {
-          cached.account = resolveAccount(p.pid, cached.provider, cached.cmdline);
           const modelMatch = cached.cmdline.match(/--model[= ](\S+)/);
           cached.model = modelMatch ? modelMatch[1] : null;
         }
@@ -232,6 +231,13 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem() } = {}
     }
 
     if (cached.provider && !isSelfOrChild) {
+      const accountsKey = accounts.map((a) => `${a.id}:${a.label}:${a.color || ''}`).join('|');
+      if (cached.accountsKey !== accountsKey || cached.account === null) {
+        const resolved = resolveAccount(p.pid, cached.provider, cached.cmdline || '', accounts);
+        cached.account = resolved.account;
+        cached.color = resolved.color;
+        cached.accountsKey = accountsKey;
+      }
       // Refresh cwd at most every 10s for active agents
       if (now - cached.cwdTs >= 10_000) {
         cached.cwd = readCwd(p.pid);
@@ -253,6 +259,7 @@ export function scanProcesses({ limit = 15, totalMemBytes = os.totalmem() } = {}
         pid: p.pid,
         provider: cached.provider,
         account: cached.account,
+        color: cached.color,
         model: cached.model,
         workspace,
         cpuPct: Number(cpuPct.toFixed(1)),

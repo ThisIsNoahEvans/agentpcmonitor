@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 
@@ -6,21 +7,70 @@ let prevNet = null;
 let prevDisk = null;
 let prevTimestamp = 0;
 
+// Static host info cached once at startup
+const STATIC_HOST = {
+  hostname: os.hostname(),
+  platform: `${os.type()} ${os.release()}`,
+  arch: os.arch(),
+};
+
+const CPU_MODEL = (() => {
+  try {
+    const content = fsSync.readFileSync('/proc/cpuinfo', 'utf8');
+    for (const line of content.split('\n')) {
+      if (line.startsWith('model name')) {
+        const m = line.split(':')[1]?.trim();
+        if (m) return m;
+      }
+    }
+  } catch {}
+  return os.cpus()[0]?.model || 'Unknown CPU';
+})();
+
+// Discover sysfs cpufreq paths once — reading these takes ~0.1ms vs parsing 40KB /proc/cpuinfo
+const CPUFREQ_PATHS = (() => {
+  const paths = [];
+  try {
+    const entries = fsSync.readdirSync('/sys/devices/system/cpu');
+    for (const e of entries) {
+      if (!/^cpu\d+$/.test(e)) continue;
+      const p = `/sys/devices/system/cpu/${e}/cpufreq/scaling_cur_freq`;
+      if (fsSync.existsSync(p)) paths.push(p);
+    }
+  } catch {}
+  return paths;
+})();
+
+let cachedIps = [];
+let ipsUpdatedAt = 0;
+let cachedAvgMhz = 0;
+let freqUpdatedAt = 0;
+
 function parseCpuStat(content) {
   const lines = content.split('\n');
   const cores = [];
   let total = null;
-  for (const line of lines) {
-    if (!line.startsWith('cpu')) continue;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.startsWith('cpu')) {
+      if (total) break; // cpu lines are always at the top of /proc/stat
+      continue;
+    }
     const parts = line.trim().split(/\s+/);
     const name = parts[0];
-    const nums = parts.slice(1).map(Number);
-    // user, nice, system, idle, iowait, irq, softirq, steal
-    const idle = (nums[3] || 0) + (nums[4] || 0);
-    const active = (nums[0] || 0) + (nums[1] || 0) + (nums[2] || 0) + (nums[5] || 0) + (nums[6] || 0) + (nums[7] || 0);
+    const u = Number(parts[1]) || 0;
+    const n = Number(parts[2]) || 0;
+    const s = Number(parts[3]) || 0;
+    const id = Number(parts[4]) || 0;
+    const io = Number(parts[5]) || 0;
+    const irq = Number(parts[6]) || 0;
+    const sirq = Number(parts[7]) || 0;
+    const st = Number(parts[8]) || 0;
+    const idle = id + io;
+    const active = u + n + s + irq + sirq + st;
     const entry = { name, idle, active, total: idle + active };
     if (name === 'cpu') total = entry;
-    else if (/^cpu\d+$/.test(name)) cores.push(entry);
+    else if (name.length > 3 && name.charCodeAt(3) >= 48 && name.charCodeAt(3) <= 57) cores.push(entry);
   }
   return { total, cores };
 }
@@ -34,27 +84,44 @@ function calcUsage(prev, curr) {
 }
 
 function parseMeminfo(content) {
-  const map = {};
+  let total = 0;
+  let memFree = 0;
+  let memAvailable = null;
+  let buffers = 0;
+  let cached = 0;
+  let sReclaimable = 0;
+  let shmem = 0;
+  let swapTotal = 0;
+  let swapFree = 0;
+
   for (const line of content.split('\n')) {
-    const m = line.match(/^(\w+):\s+(\d+)/);
-    if (m) map[m[1]] = Number(m[2]) * 1024; // kB -> bytes
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const key = line.slice(0, colon);
+    const val = parseInt(line.slice(colon + 1), 10);
+    if (!Number.isFinite(val)) continue;
+    const bytes = val * 1024;
+    if (key === 'MemTotal') total = bytes;
+    else if (key === 'MemFree') memFree = bytes;
+    else if (key === 'MemAvailable') memAvailable = bytes;
+    else if (key === 'Buffers') buffers = bytes;
+    else if (key === 'Cached') cached = bytes;
+    else if (key === 'SReclaimable') sReclaimable = bytes;
+    else if (key === 'Shmem') shmem = bytes;
+    else if (key === 'SwapTotal') swapTotal = bytes;
+    else if (key === 'SwapFree') swapFree = bytes;
   }
-  const total = map.MemTotal || 0;
-  const available = map.MemAvailable ?? (map.MemFree || 0);
+
+  const available = memAvailable ?? memFree;
   const used = Math.max(0, total - available);
-  const cached = (map.Cached || 0) + (map.SReclaimable || 0);
-  const buffers = map.Buffers || 0;
-  const shared = map.Shmem || 0;
-  const swapTotal = map.SwapTotal || 0;
-  const swapFree = map.SwapFree || 0;
   const swapUsed = Math.max(0, swapTotal - swapFree);
   return {
     total,
     used,
     available,
     buffers,
-    cached,
-    shared,
+    cached: cached + sReclaimable,
+    shared: shmem,
     usedPct: total > 0 ? (used / total) * 100 : 0,
     swapTotal,
     swapUsed,
@@ -66,14 +133,16 @@ function parseNetDev(content) {
   let rxBytes = 0;
   let txBytes = 0;
   const interfaces = [];
-  for (const line of content.split('\n').slice(2)) {
+  const lines = content.split('\n');
+  for (let i = 2; i < lines.length; i++) {
+    const line = lines[i];
     const idx = line.indexOf(':');
     if (idx === -1) continue;
     const iface = line.slice(0, idx).trim();
     if (iface === 'lo' || iface.startsWith('veth') || iface.startsWith('docker') || iface.startsWith('br-')) continue;
-    const parts = line.slice(idx + 1).trim().split(/\s+/).map(Number);
-    const rx = parts[0] || 0;
-    const tx = parts[8] || 0;
+    const parts = line.slice(idx + 1).trim().split(/\s+/);
+    const rx = Number(parts[0]) || 0;
+    const tx = Number(parts[8]) || 0;
     rxBytes += rx;
     txBytes += tx;
     interfaces.push({ name: iface, rxBytes: rx, txBytes: tx });
@@ -86,15 +155,14 @@ function parseDiskStats(content) {
   let writeBytes = 0;
   const devices = [];
   for (const line of content.split('\n')) {
-    const parts = line.trim().split(/\s+/);
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split(/\s+/);
     if (parts.length < 14) continue;
     const dev = parts[2];
-    // Whole physical disks only (sda, sdb, nvme0n1, etc.)
     if (!/^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+)$/.test(dev)) continue;
-    const sectorsRead = Number(parts[5]) || 0;
-    const sectorsWritten = Number(parts[9]) || 0;
-    const r = sectorsRead * 512;
-    const w = sectorsWritten * 512;
+    const r = (Number(parts[5]) || 0) * 512;
+    const w = (Number(parts[9]) || 0) * 512;
     readBytes += r;
     writeBytes += w;
     devices.push({ name: dev, readBytes: r, writeBytes: w });
@@ -102,27 +170,50 @@ function parseDiskStats(content) {
   return { readBytes, writeBytes, devices };
 }
 
-async function getCpuFreqAndModel() {
+function readAvgCpuMhz(now, skipFreq) {
+  if (skipFreq) return cachedAvgMhz;
+  if (now - freqUpdatedAt < 2000 && cachedAvgMhz > 0) return cachedAvgMhz;
+  if (CPUFREQ_PATHS.length) {
+    let sumKhz = 0;
+    let count = 0;
+    for (let i = 0; i < CPUFREQ_PATHS.length; i++) {
+      try {
+        const v = parseInt(fsSync.readFileSync(CPUFREQ_PATHS[i], 'utf8'), 10);
+        if (v > 0) {
+          sumKhz += v;
+          count += 1;
+        }
+      } catch {}
+    }
+    if (count > 0) {
+      cachedAvgMhz = Math.round(sumKhz / count / 1000);
+      freqUpdatedAt = now;
+      return cachedAvgMhz;
+    }
+  }
   try {
-    const content = await fs.readFile('/proc/cpuinfo', 'utf8');
-    let model = '';
-    const freqs = [];
+    const content = fsSync.readFileSync('/proc/cpuinfo', 'utf8');
+    let sum = 0;
+    let count = 0;
     for (const line of content.split('\n')) {
-      if (!model && line.startsWith('model name')) {
-        model = line.split(':')[1]?.trim() || '';
-      } else if (line.startsWith('cpu MHz')) {
+      if (line.startsWith('cpu MHz')) {
         const v = Number(line.split(':')[1]?.trim());
-        if (!Number.isNaN(v)) freqs.push(v);
+        if (Number.isFinite(v)) {
+          sum += v;
+          count += 1;
+        }
       }
     }
-    const avgMhz = freqs.length ? freqs.reduce((a, b) => a + b, 0) / freqs.length : 0;
-    return { model: model || os.cpus()[0]?.model || 'Unknown CPU', avgMhz: Math.round(avgMhz) };
-  } catch {
-    return { model: os.cpus()[0]?.model || 'Unknown CPU', avgMhz: 0 };
-  }
+    if (count > 0) {
+      cachedAvgMhz = Math.round(sum / count);
+      freqUpdatedAt = now;
+    }
+  } catch {}
+  return cachedAvgMhz;
 }
 
-function getLocalIps() {
+function getLocalIpsCached(now) {
+  if (now - ipsUpdatedAt < 30_000 && cachedIps.length) return cachedIps;
   const nets = os.networkInterfaces();
   const ips = [];
   for (const [name, addrs] of Object.entries(nets)) {
@@ -133,17 +224,18 @@ function getLocalIps() {
       }
     }
   }
+  cachedIps = ips;
+  ipsUpdatedAt = now;
   return ips;
 }
 
-export async function collectSystem() {
+export async function collectSystem({ active = true } = {}) {
   const now = Date.now();
-  const [statRaw, memRaw, netRaw, diskRaw, cpuInfo] = await Promise.all([
+  const [statRaw, memRaw, netRaw, diskRaw] = await Promise.all([
     fs.readFile('/proc/stat', 'utf8'),
     fs.readFile('/proc/meminfo', 'utf8'),
     fs.readFile('/proc/net/dev', 'utf8'),
     fs.readFile('/proc/diskstats', 'utf8'),
-    getCpuFreqAndModel(),
   ]);
 
   const currCpu = parseCpuStat(statRaw);
@@ -168,21 +260,20 @@ export async function collectSystem() {
   prevTimestamp = now;
 
   const [l1, l5, l15] = os.loadavg();
+  const avgMhz = readAvgCpuMhz(now, !active);
 
   return {
     host: {
-      hostname: os.hostname(),
-      platform: `${os.type()} ${os.release()}`,
-      arch: os.arch(),
+      ...STATIC_HOST,
       uptimeSec: Math.floor(os.uptime()),
-      ips: getLocalIps(),
+      ips: getLocalIpsCached(now),
     },
     cpu: {
-      model: cpuInfo.model,
+      model: CPU_MODEL,
       cores: currCpu.cores.length || os.cpus().length,
       usagePct: Number(totalCpuPct.toFixed(1)),
       perCorePct,
-      avgMhz: cpuInfo.avgMhz,
+      avgMhz,
       loadAvg: [Number(l1.toFixed(2)), Number(l5.toFixed(2)), Number(l15.toFixed(2))],
     },
     memory: parseMeminfo(memRaw),
