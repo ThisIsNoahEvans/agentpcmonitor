@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { collectDocker, refreshDockerDf } from './collectors/docker.js';
 import { collectHardware, setHardwareMode, stopHardware } from './collectors/hardware.js';
@@ -23,6 +24,7 @@ import { collectT3 } from './collectors/t3.js';
 import { collectWorktrees } from './collectors/worktrees.js';
 import { getTimeline, recordLoad } from './collectors/timeline.js';
 import { createHistory, METRICS, RANGES } from './history/store.js';
+import { createIsolator } from './isolate.js';
 import { createTracker } from './forecast/tracker.js';
 import { createActions } from './actions/index.js';
 import { isAlive, procInfo, pruneDockerBuilderCache, restartUserUnit, signal, unitMainPid } from './actions/system.js';
@@ -40,6 +42,9 @@ const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 10_000;
 const IDLE_GRACE_MS = 15_000;
 const MAX_HISTORY = 90;
+const MAX_SSE_CLIENTS = 64;
+const SHUTDOWN_FORCE_MS = 5_000;
+const isolate = createIsolator();
 
 const history = [];
 let latestSnapshot = null;
@@ -165,24 +170,25 @@ async function sampleOnce({ forceActive = false } = {}) {
     ]);
     const procScan = active ? scanProcesses({ limit: 15, accounts }) : null;
 
+    // Each collector is isolated: a failure reuses its last good value instead of losing the tick.
     const [system, hardware, t3, runners, docker, processes, storage] = await Promise.all([
-      collectSystem({ active }),
-      collectHardware(),
-      collectT3({ procScan, unitMap, accounts, active }),
-      collectRunners({ procScan, unitMap, active }),
-      collectDocker({ active }),
-      collectProcesses(15, { procScan, skipScan: !active }),
-      collectStorage({ active }),
+      isolate.run('system', () => collectSystem({ active })),
+      isolate.run('hardware', () => collectHardware()),
+      isolate.run('t3', () => collectT3({ procScan, unitMap, accounts, active })),
+      isolate.run('runners', () => collectRunners({ procScan, unitMap, active })),
+      isolate.run('docker', () => collectDocker({ active })),
+      isolate.run('processes', () => collectProcesses(15, { procScan, skipScan: !active })),
+      isolate.run('storage', () => collectStorage({ active })),
     ]);
-    await annotateAgentHealth(t3, { active });
-    hardware.power = collectCpuPower();
-    const limits = collectProviderLimits();
-    const usage = collectUsage(); // cached; refreshes in the background
+    await annotateAgentHealth(t3, { active }).catch((err) => console.error('[agent health]', err.message));
+    hardware.power = isolate.runSync('power', () => collectCpuPower(), null);
+    const limits = isolate.runSync('limits', () => collectProviderLimits(), null);
+    const usage = isolate.runSync('usage', () => collectUsage(), { projects: [], total: null, dailyTotals: [] }); // cached; refreshes in the background
 
     const ts = Date.now();
     if (active) lastActiveSampleAt = ts;
 
-    storage.smart = collectSmart();
+    storage.smart = isolate.runSync('smart', () => collectSmart(), null);
     const rootFs = storage.filesystems.find((f) => f.mount === '/') || null;
     const cpuTempC = extractCpuTemp(hardware.sensors);
 
@@ -199,8 +205,13 @@ async function sampleOnce({ forceActive = false } = {}) {
       storage,
     };
 
-    forecastTracker.observe(snapshot, ts);
-    snapshot.forecasts = forecastTracker.forecasts(ts);
+    try {
+      forecastTracker.observe(snapshot, ts);
+      snapshot.forecasts = forecastTracker.forecasts(ts);
+    } catch (err) {
+      console.error('[forecast error]', err.message);
+      snapshot.forecasts = latestSnapshot?.forecasts ?? {};
+    }
     latestSnapshot = snapshot;
     recordLoad(snapshot);
     notifier.observe(snapshot).catch((err) => console.error('[alert error]', err.message));
@@ -408,21 +419,43 @@ async function readJsonBody(req, limit = 16 * 1024) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
 }
 
-function sendJson(req, res, status, obj) {
+const gzipAsync = promisify(zlib.gzip);
+
+async function encodeJson(req, obj) {
   const raw = Buffer.from(JSON.stringify(obj));
-  const useGzip = raw.length >= 1024 && acceptsGzip(req);
-  const body = useGzip ? zlib.gzipSync(raw, { level: 6 }) : raw;
+  return { raw, gz: raw.length >= 1024 && acceptsGzip(req) ? await gzipAsync(raw, { level: 6 }) : null };
+}
+
+function writeJson(res, status, { raw, gz }) {
+  const body = gz || raw;
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
   };
-  if (useGzip) {
+  if (gz) {
     headers['Content-Encoding'] = 'gzip';
     headers.Vary = 'Accept-Encoding';
   }
   res.writeHead(status, headers);
   res.end(body);
+}
+
+async function sendJson(req, res, status, obj) {
+  writeJson(res, status, await encodeJson(req, obj));
+}
+
+// Serialise + gzip once per cache key (e.g. snapshot revision) and share it across requests.
+const jsonCache = new Map(); // slot -> { key, raw, gzip: Promise<Buffer>|null }
+async function sendJsonCached(req, res, slot, key, build) {
+  let e = jsonCache.get(slot);
+  if (!e || e.key !== key) {
+    const raw = Buffer.from(JSON.stringify(build()));
+    e = { key, raw, gzip: raw.length >= 1024 ? gzipAsync(raw, { level: 6 }) : null };
+    jsonCache.set(slot, e);
+  }
+  const gz = e.gzip && acceptsGzip(req) ? await e.gzip : null;
+  writeJson(res, 200, { raw: e.raw, gz });
 }
 
 async function ensureFreshSnapshot(needActive = false) {
@@ -431,7 +464,7 @@ async function ensureFreshSnapshot(needActive = false) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
   const isGetOrHead = req.method === 'GET' || req.method === 'HEAD';
@@ -448,13 +481,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/alerts' || pathname.startsWith('/api/push/')) {
+    let reply;
     try {
       const body = req.method === 'POST' ? await readJsonBody(req) : null;
-      const reply = await notifier.handle(req.method, pathname, body, req.headers.origin);
-      if (reply) return sendJson(req, res, ...reply);
+      reply = await notifier.handle(req.method, pathname, body, req.headers.origin);
     } catch (err) {
       return sendJson(req, res, 400, { ok: false, error: err.message });
     }
+    if (reply) return sendJson(req, res, ...reply);
   }
 
   if (req.method === 'GET' && pathname === '/api/actions') {
@@ -481,7 +515,8 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && pathname === '/api/stats') {
     await ensureFreshSnapshot(true);
-    return sendJson(req, res, 200, { snapshot: latestSnapshot, history, revs: { ...sectionRevs } });
+    const snap = latestSnapshot;
+    return sendJsonCached(req, res, 'stats', `${snap.ts}:${DELTA_SECTIONS.map((k) => sectionRevs[k]).join(',')}`, () => ({ snapshot: snap, history, revs: { ...sectionRevs } }));
   }
 
   if (req.method === 'GET' && pathname === '/api/worktrees') {
@@ -537,6 +572,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && pathname === '/api/stream') {
+    if (sseClients.size + pendingSseClients >= MAX_SSE_CLIENTS) {
+      return sendJson(req, res, 503, { error: 'Too many streams' });
+    }
     req.socket?.setNoDelay?.(true);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -617,6 +655,20 @@ const server = http.createServer(async (req, res) => {
   }
 
   return sendJson(req, res, 404, { error: 'Not found' });
+}
+
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((err) => {
+    console.error(`[request error] ${req.method} ${req.url}: ${err?.message || err}`);
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    try {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'Internal error' }));
+    } catch { /* socket already gone */ }
+  });
 });
 
 // SSE keepalive ping so proxies/Cloudflare Tunnel don't buffer or drop idle streams
@@ -639,6 +691,12 @@ await new Promise((r) => setTimeout(r, 200));
 await sampleOnce({ forceActive: false });
 scheduleNextPoll();
 
+server.on('error', (err) => {
+  console.error(`[server error] ${err.message}`);
+  if (err.code === 'EADDRINUSE' || err.code === 'EACCES') process.exit(1);
+});
+process.on('unhandledRejection', (err) => console.error('[unhandled rejection]', err?.message || err));
+
 server.listen(PORT, HOST, () => {
   console.log(`agentpcmonitor listening on http://${HOST}:${PORT}`);
 });
@@ -653,6 +711,8 @@ function shutdown() {
       res.end();
     } catch {}
   }
+  setTimeout(() => process.exit(0), SHUTDOWN_FORCE_MS).unref();
+  server.closeIdleConnections?.();
   Promise.resolve(forecastTracker.save()).finally(() => server.close(() => process.exit(0)));
 }
 
