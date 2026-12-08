@@ -27,7 +27,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 
 ## Requirements
 
-- Linux with Node.js 20 or newer. There are no npm dependencies.
+- Linux with Node.js 22.5 or newer (the server uses the built-in `node:sqlite`). There are no npm dependencies.
 - Optional: `nvidia-smi` (GPU), Docker, GitHub Actions runners, T3 Code, and Python 3 (storage hygiene). Cards for missing parts have nothing to show.
 
 ## Quick start

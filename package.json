@@ -11,6 +11,6 @@
     "hygiene:dry": "python3 scripts/storage-hygiene.py --dry-run"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.5.0"
   }
 }
