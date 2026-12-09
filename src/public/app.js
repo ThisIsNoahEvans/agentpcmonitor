@@ -1,3 +1,15 @@
+// Agent PC Monitor — Core telemetry engine, SSE stream, views & interactive inspectors.
+import { actionsEnabled, confirmDialog, invokeAction, onActionsReady, restartRunner, stopProcess, toast } from './actions.js';
+import { bindSparkHover, sparkShell, updateSpark } from './charts.js';
+import {
+  accountHeadroom, accountMaxUsed, ago, barHtml, C, cappedReset, esc, fmtBytes, fmtClock,
+  fmtEta, fmtRate, fmtTemp, fmtTempPrecise, fmtUptime, isLimitErr, levelColor, limitErrLabel,
+  pdot, resetIn, setText, sevClass, shortModel, shortWorkspace, tempSev,
+} from './fmt.js';
+import { getForecasts } from './forecast.js';
+import { getPrefs, OVERVIEW_WIDGETS, setPref, subscribePrefs, toggleHideAccount, togglePinAccount } from './prefs.js';
+import { getActiveTab } from './tabs.js';
+
 const $ = (id) => document.getElementById(id);
 
 let history = [];
@@ -5,78 +17,104 @@ let snap = null;
 let revs = { limits: -1, runners: -1, t3: -1, processes: -1, storage: -1, docker: -1 };
 const renderedRevs = { limits: -2, runners: -2, t3: -2, processes: -2, storage: -2, docker: -2 };
 let lastTimeBucket = -1;
-let lastHostSub = '';
-let lastChipsKey = '';
-let procMode = 'cpu';
+let lastHostKey = '';
+let lastAttentionKey = '';
+let lastNavMetaKey = '';
 let rafPending = false;
+let paused = false;
+let streamStatus = 'connecting'; // 'live' | 'off' | 'connecting'
 
-const C = { cpu: '#4cc9f0', mem: '#3ddc97', gpu: '#a78bfa', disk: '#f59e0b', ok: '#3ddc97', warn: '#f5b942', bad: '#ff6b6b' };
+// Interactive view filters
+let ovLimitsFilter = 'all'; // 'all' | 'ready'
+let aiQuery = '';
+let aiProvider = 'all';
+let aiSort = 'headroom'; // 'headroom' | 'pressure' | 'reset' | 'name'
+let runnersFilter = 'all'; // 'all' | 'busy' | 'issues'
+let procMode = 'cpu'; // 'cpu' | 'mem'
+let procQuery = '';
+let expandedProcPid = null;
+let dirCategory = 'all';
 
-const esc = (s) =>
-  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function setText(el, val) {
-  if (el && el.textContent !== val) el.textContent = val;
+export function getSnapshot() {
+  return snap;
 }
 
-function fmtBytes(b) {
-  if (!Number.isFinite(b) || b < 0) return '0 B';
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-  return `${b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)} ${u[i]}`;
-}
-const fmtRate = (bps) => `${fmtBytes(bps || 0)}/s`;
-
-function fmtUptime(sec) {
-  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
-}
-function ago(iso) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
-}
-function resetIn(iso) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
-  const s = Math.floor((t - Date.now()) / 1000);
-  if (s <= 0) return 'resetting';
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  return `resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
-}
-const level = (p) => (p >= 90 ? C.bad : p >= 70 ? C.warn : null);
-
-const bar = (pct, color) => `<div class="bar"><span style="width:${Math.min(100, Math.max(0, pct)).toFixed(1)}%;background:${color}"></span></div>`;
-
-function sparkShell(color) {
-  const id = `g${color.slice(1)}`;
-  return `<svg class="spark" viewBox="0 0 300 64" preserveAspectRatio="none">
-    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-    <polygon points="" fill="url(#${id})"/>
-    <polyline points="" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
-  </svg>`;
+export function isPaused() {
+  return paused;
 }
 
-function updateSpark(poly, area, key, max = 100) {
-  const n = history.length;
-  if (n < 2) return;
-  const w = 300, h = 64;
-  let pts = '';
-  const denom = n - 1;
-  for (let i = 0; i < n; i++) {
-    const v = history[i][key] || 0;
-    const clamped = v > max ? max : v < 0 ? 0 : v;
-    const x = ((i / denom) * w).toFixed(1);
-    const y = (h - 2 - (clamped / max) * (h - 6)).toFixed(1);
-    pts += i === 0 ? `${x},${y}` : ` ${x},${y}`;
+export function togglePause() {
+  paused = !paused;
+  updateLiveIndicator();
+  toast(paused ? 'Live updates paused' : 'Live updates resumed');
+  if (!paused) {
+    for (const k of Object.keys(renderedRevs)) renderedRevs[k] = -2;
+    scheduleRender();
   }
-  poly.setAttribute('points', pts);
-  area.setAttribute('points', `0,${h} ${pts} ${w},${h}`);
 }
+
+function updateLiveIndicator() {
+  const btn = $('btn-live');
+  const topBtn = $('btn-top-live');
+  const txt = $('live-text');
+  const hint = $('live-action');
+  if (topBtn) {
+    topBtn.classList.toggle('paused', paused);
+    topBtn.classList.toggle('off', !paused && streamStatus === 'off');
+  }
+  if (!btn) return;
+  btn.classList.toggle('paused', paused);
+  btn.classList.toggle('off', !paused && streamStatus === 'off');
+  if (paused) {
+    setText(txt, 'Paused');
+    setText(hint, 'Resume');
+  } else if (streamStatus === 'live') {
+    setText(txt, 'Live');
+    setText(hint, 'Pause');
+  } else if (streamStatus === 'off') {
+    setText(txt, 'Reconnecting');
+    setText(hint, '');
+  } else {
+    setText(txt, 'Connecting');
+    setText(hint, '');
+  }
+}
+
+/* ---------- Overview Widget Layout (Customisable) ---------- */
+
+const WIDGET_COL = Object.fromEntries(OVERVIEW_WIDGETS.map((w) => [w.id, w.col]));
+
+export function applyOverviewLayout() {
+  const prefs = getPrefs();
+  const mainCol = $('ov-col-main');
+  const sideCol = $('ov-col-side');
+  const pool = $('ov-pool');
+  const grid = $('ov-grid');
+  if (!mainCol || !sideCol || !pool) return;
+
+  // Move all widgets back to pool briefly or reorder in place
+  let mainCount = 0;
+  let sideCount = 0;
+  for (const item of prefs.widgets) {
+    const el = document.getElementById(`w-${item.id}`);
+    if (!el) continue;
+    if (item.visible) {
+      const col = WIDGET_COL[item.id] === 'main' ? mainCol : sideCol;
+      col.appendChild(el);
+      if (col === mainCol) mainCount += 1;
+      else sideCount += 1;
+    } else {
+      pool.appendChild(el);
+    }
+  }
+  grid?.classList.toggle('single-col', mainCount === 0 || sideCount === 0);
+  window.dispatchEvent(new Event('apm:widgets'));
+}
+
+/* ---------- Persistent Hero Metrics (in-place 2s updates + hover sparklines) ---------- */
 
 function updateBarSpan(span, pct, color) {
+  if (!span) return;
   const clamped = Math.min(100, Math.max(0, pct || 0));
   const scale = (clamped / 100).toFixed(3);
   if (span.dataset.s !== scale) {
@@ -89,107 +127,98 @@ function updateBarSpan(span, pct, color) {
   }
 }
 
-function ring(pct, label, resetIso) {
-  const r = 42, c = 2 * Math.PI * r;
-  const v = pct == null ? 0 : Math.min(100, Math.max(0, pct));
-  const col = pct == null ? '#3a4152' : level(pct) || C.ok;
-  return `<div class="ring">
-    <svg viewBox="0 0 100 100">
-      <circle cx="50" cy="50" r="${r}" fill="none" stroke="#232a38" stroke-width="11"/>
-      <circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round"
-        stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - v / 100)).toFixed(1)}" transform="rotate(-90 50 50)"/>
-      <text x="50" y="50" text-anchor="middle" dominant-baseline="central" fill="#e8ebf2" font-size="${v >= 100 ? 22 : 26}" font-weight="700">${pct == null ? '–' : `${Math.round(pct)}%`}</text>
-    </svg>
-    <div class="rt"><span class="rl">${label}</span><span class="rr">${esc(resetIn(resetIso) || '—')}</span></div>
-  </div>`;
-}
-
-/* ---------- Persistent hero DOM (mounted once, updated in-place) ---------- */
-
 let heroMounted = null;
 
-function mountHero(coreCount, gpuAvailable, hasNvme) {
+function mountHero(coreCount, gpuAvailable, hasNvme, showCores, hideUnavailableGpu) {
   const cpuCard = $('m-cpu');
   cpuCard.innerHTML = `
-    <div class="label"><span>CPU</span><span class="temp" data-r="temp"></span></div>
-    <div class="value num"><span data-r="val">0</span><small>%</small><small class="num" data-r="watts"></small></div>
-    ${sparkShell(C.cpu)}
-    <div class="cores" data-r="cores"></div>
-    <div class="foot"><span data-r="info"></span><span>load <b class="num" data-r="load"></b></span></div>`;
-  const coresWrap = cpuCard.querySelector('[data-r="cores"]');
-  coresWrap.style.gridTemplateColumns = `repeat(${Math.max(1, coreCount)}, 1fr)`;
+    <div class="m-top"><span class="m-label">CPU</span><span class="m-top-right num" data-r="temp"></span></div>
+    <div class="m-val-row"><span class="m-val num" data-r="val">0</span><span class="m-unit">%</span><span class="m-sub num" data-r="watts"></span><span class="m-hover-val num" data-r="hover"></span></div>
+    ${sparkShell(C.cpu, 'g-cpu')}
+    ${showCores ? '<div class="cores" data-r="cores"></div>' : ''}
+    <div class="m-foot"><span data-r="info"></span><span>load <b class="num" data-r="load"></b></span></div>`;
+
   const coreSpans = [];
-  for (let i = 0; i < coreCount; i++) {
-    const sp = document.createElement('span');
-    sp.className = 'core-bar';
-    coresWrap.appendChild(sp);
-    coreSpans.push(sp);
+  if (showCores) {
+    const coresWrap = cpuCard.querySelector('[data-r="cores"]');
+    coresWrap.style.gridTemplateColumns = `repeat(${Math.max(1, coreCount)}, 1fr)`;
+    for (let i = 0; i < coreCount; i++) {
+      const sp = document.createElement('span');
+      sp.className = 'core-bar';
+      coresWrap.appendChild(sp);
+      coreSpans.push(sp);
+    }
   }
 
   const memCard = $('m-mem');
   memCard.innerHTML = `
-    <div class="label"><span>Memory</span><span class="temp" data-r="free"></span></div>
-    <div class="value num"><span data-r="val">0</span><small data-r="sub"></small></div>
-    ${sparkShell(C.mem)}
+    <div class="m-top"><span class="m-label">Memory</span><span class="m-top-right num" data-r="free"></span></div>
+    <div class="m-val-row"><span class="m-val num" data-r="val">0</span><span class="m-unit">%</span><span class="m-sub num" data-r="sub"></span><span class="m-hover-val num" data-r="hover"></span></div>
+    ${sparkShell(C.mem, 'g-mem')}
     <div class="barrow"><span>Swap</span><div class="bar"><span class="bar-fill" data-r="swapBar"></span></div><span class="num" data-r="swapVal"></span></div>
-    <div class="foot"><span>cache <b data-r="cache"></b></span><span>tmpfs <b data-r="tmpfs"></b></span></div>`;
+    <div class="m-foot"><span>cache <b class="num" data-r="cache"></b></span><span>tmpfs <b class="num" data-r="tmpfs"></b></span></div>`;
 
   const gpuCard = $('m-gpu');
+  gpuCard.classList.toggle('hidden', !gpuAvailable && hideUnavailableGpu);
   let gpuRefs = { available: gpuAvailable };
   if (gpuAvailable) {
     gpuCard.innerHTML = `
-      <div class="label"><span>GPU</span><span class="temp" data-r="temp"></span></div>
-      <div class="value num"><span data-r="val">0</span><small data-r="pwr"></small></div>
-      ${sparkShell(C.gpu)}
+      <div class="m-top"><span class="m-label">GPU</span><span class="m-top-right num" data-r="temp"></span></div>
+      <div class="m-val-row"><span class="m-val num" data-r="val">0</span><span class="m-unit">%</span><span class="m-sub num" data-r="pwr"></span><span class="m-hover-val num" data-r="hover"></span></div>
+      ${sparkShell(C.gpu, 'g-gpu')}
       <div class="barrow"><span>VRAM</span><div class="bar"><span class="bar-fill" data-r="vramBar"></span></div><span class="num" data-r="vramVal"></span></div>
-      <div class="foot"><span data-r="name"></span><span>fan <b data-r="fan"></b></span></div>`;
+      <div class="m-foot"><span data-r="name"></span><span>fan <b class="num" data-r="fan"></b></span></div>`;
     gpuRefs = {
       available: true,
+      card: gpuCard,
       temp: gpuCard.querySelector('[data-r="temp"]'),
       val: gpuCard.querySelector('[data-r="val"]'),
       pwr: gpuCard.querySelector('[data-r="pwr"]'),
-      poly: gpuCard.querySelector('polyline'),
-      area: gpuCard.querySelector('polygon'),
+      hover: gpuCard.querySelector('[data-r="hover"]'),
+      svg: gpuCard.querySelector('svg.spark'),
       vramBar: gpuCard.querySelector('[data-r="vramBar"]'),
       vramVal: gpuCard.querySelector('[data-r="vramVal"]'),
       name: gpuCard.querySelector('[data-r="name"]'),
       fan: gpuCard.querySelector('[data-r="fan"]'),
     };
   } else {
-    gpuCard.innerHTML = `<div class="label"><span>GPU</span></div><div class="value">N/A</div><div class="foot">No NVIDIA GPU detected</div>`;
+    gpuCard.innerHTML = `<div class="m-top"><span class="m-label">GPU</span></div><div class="m-val-row"><span class="m-val muted">—</span></div><div class="m-foot"><span>Unavailable</span></div>`;
   }
 
   const diskCard = $('m-disk');
   diskCard.innerHTML = `
-    <div class="label"><span>Disk</span><span class="temp" data-r="procs"></span></div>
-    <div class="value num"><span data-r="val">–</span><small data-r="sub"></small></div>
-    <div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 auto">
-      <div class="barrow"><span>SSD /</span><div class="bar"><span class="bar-fill" data-r="rootBar"></span></div><span class="num" data-r="rootFree"></span></div>
-      ${hasNvme ? `<div class="barrow"><span>NVMe</span><div class="bar"><span class="bar-fill" data-r="nvmeBar"></span></div><span class="num" data-r="nvmeFree"></span></div>` : ''}
+    <div class="m-top"><span class="m-label">Storage &amp; I/O</span><span class="m-top-right num" data-r="free"></span></div>
+    <div class="m-val-row"><span class="m-val num" data-r="val">–</span><span class="m-unit">%</span><span class="m-sub num" data-r="sub"></span></div>
+    <div class="m-bars">
+      <div class="barrow"><span>Root /</span><div class="bar"><span class="bar-fill" data-r="rootBar"></span></div><span class="num" data-r="rootFree"></span></div>
+      ${hasNvme ? '<div class="barrow"><span>NVMe</span><div class="bar"><span class="bar-fill" data-r="nvmeBar"></span></div><span class="num" data-r="nvmeFree"></span></div>' : ''}
     </div>
-    <div class="foot"><span>Net ↓ <b data-r="rx"></b> ↑ <b data-r="tx"></b></span></div>
-    <div class="foot"><span>Disk R <b data-r="dr"></b> W <b data-r="dw"></b></span></div>`;
+    <div class="m-foot"><span>Net <b class="num" data-r="net"></b></span><span>Disk <b class="num" data-r="dio"></b></span></div>`;
 
   heroMounted = {
     coreCount,
     gpuAvailable,
     hasNvme,
+    showCores,
+    hideUnavailableGpu,
     cpu: {
+      card: cpuCard,
       watts: cpuCard.querySelector('[data-r="watts"]'),
       temp: cpuCard.querySelector('[data-r="temp"]'),
       val: cpuCard.querySelector('[data-r="val"]'),
-      poly: cpuCard.querySelector('polyline'),
-      area: cpuCard.querySelector('polygon'),
+      hover: cpuCard.querySelector('[data-r="hover"]'),
+      svg: cpuCard.querySelector('svg.spark'),
       cores: coreSpans,
       info: cpuCard.querySelector('[data-r="info"]'),
       load: cpuCard.querySelector('[data-r="load"]'),
     },
     mem: {
+      card: memCard,
       free: memCard.querySelector('[data-r="free"]'),
       val: memCard.querySelector('[data-r="val"]'),
       sub: memCard.querySelector('[data-r="sub"]'),
-      poly: memCard.querySelector('polyline'),
-      area: memCard.querySelector('polygon'),
+      hover: memCard.querySelector('[data-r="hover"]'),
+      svg: memCard.querySelector('svg.spark'),
       swapBar: memCard.querySelector('[data-r="swapBar"]'),
       swapVal: memCard.querySelector('[data-r="swapVal"]'),
       cache: memCard.querySelector('[data-r="cache"]'),
@@ -197,24 +226,39 @@ function mountHero(coreCount, gpuAvailable, hasNvme) {
     },
     gpu: gpuRefs,
     disk: {
-      procs: diskCard.querySelector('[data-r="procs"]'),
+      card: diskCard,
+      free: diskCard.querySelector('[data-r="free"]'),
       val: diskCard.querySelector('[data-r="val"]'),
       sub: diskCard.querySelector('[data-r="sub"]'),
       rootBar: diskCard.querySelector('[data-r="rootBar"]'),
       rootFree: diskCard.querySelector('[data-r="rootFree"]'),
       nvmeBar: diskCard.querySelector('[data-r="nvmeBar"]'),
       nvmeFree: diskCard.querySelector('[data-r="nvmeFree"]'),
-      rx: diskCard.querySelector('[data-r="rx"]'),
-      tx: diskCard.querySelector('[data-r="tx"]'),
-      dr: diskCard.querySelector('[data-r="dr"]'),
-      dw: diskCard.querySelector('[data-r="dw"]'),
+      net: diskCard.querySelector('[data-r="net"]'),
+      dio: diskCard.querySelector('[data-r="dio"]'),
     },
   };
+
+  bindSparkHover(heroMounted.cpu.svg, () => history, 'cpuPct', 100, (pt, v) => {
+    setText(heroMounted.cpu.hover, pt ? `${Math.round(v)}% · ${fmtClock(pt.ts)}` : '');
+  });
+  bindSparkHover(heroMounted.mem.svg, () => history, 'memPct', 100, (pt, v) => {
+    setText(heroMounted.mem.hover, pt ? `${v.toFixed(0)}% · ${fmtClock(pt.ts)}` : '');
+  });
+  if (gpuAvailable) {
+    bindSparkHover(heroMounted.gpu.svg, () => history, 'gpuPct', 100, (pt, v) => {
+      setText(heroMounted.gpu.hover, pt ? `${Math.round(v)}% · ${fmtClock(pt.ts)}` : '');
+    });
+  }
 }
 
 function renderHero(s) {
-  const { system, hardware, storage, processes } = s;
-  const cpu = system.cpu, mem = system.memory, gpu = hardware.gpu;
+  if (getActiveTab() !== 'overview') return;
+  const prefs = getPrefs();
+  const { system, hardware, storage } = s;
+  const cpu = system.cpu;
+  const mem = system.memory;
+  const gpu = hardware.gpu;
   const root = storage.filesystems.find((f) => f.mount === '/');
   const nvme = storage.filesystems.find((f) => f.mount !== '/' && f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
   const gpuAvail = Boolean(gpu?.available);
@@ -225,131 +269,234 @@ function renderHero(s) {
     !heroMounted ||
     heroMounted.coreCount !== coreCount ||
     heroMounted.gpuAvailable !== gpuAvail ||
-    heroMounted.hasNvme !== hasNvme
+    heroMounted.hasNvme !== hasNvme ||
+    heroMounted.showCores !== prefs.showCores ||
+    heroMounted.hideUnavailableGpu !== prefs.hideUnavailableGpu
   ) {
-    mountHero(coreCount, gpuAvail, hasNvme);
+    mountHero(coreCount, gpuAvail, hasNvme, prefs.showCores, prefs.hideUnavailableGpu);
   }
 
   const h = heroMounted;
-  const temp = (hardware.sensors.find((x) => x.chip === 'CPU' && x.label === 'Tctl') || hardware.sensors.find((x) => x.chip === 'CPU'))?.tempC;
+  const tu = prefs.tempUnit;
+  const cpuTemp = (hardware.sensors.find((x) => x.chip === 'CPU' && x.label === 'Tctl') || hardware.sensors.find((x) => x.chip === 'CPU'))?.tempC;
 
-  // CPU in-place update
-  setText(h.cpu.temp, temp != null ? `${temp}°C` : '');
+  // CPU
+  setText(h.cpu.temp, cpuTemp != null ? fmtTemp(cpuTemp, tu) : '');
+  h.cpu.temp.className = `m-top-right num ${tempSev(cpuTemp, 'CPU')}`;
   setText(h.cpu.val, cpu.usagePct.toFixed(0));
-  setText(h.cpu.watts, hardware.power?.watts != null ? ` · ${Math.round(hardware.power.watts)} W` : '');
-  updateSpark(h.cpu.poly, h.cpu.area, 'cpuPct');
-  for (let i = 0; i < coreCount; i++) {
-    const p = cpu.perCorePct[i] || 0;
-    const sp = h.cpu.cores[i];
-    const scale = (Math.max(8, Math.min(100, p)) / 100).toFixed(3);
-    if (sp.dataset.s !== scale) {
-      sp.dataset.s = scale;
-      sp.style.transform = `scaleY(${scale})`;
-      sp.title = `Thread ${p}%`;
-    }
-    const col = level(p) || C.cpu;
-    if (sp.dataset.c !== col) {
-      sp.dataset.c = col;
-      sp.style.background = col;
+  setText(h.cpu.watts, hardware.power?.watts != null ? `${Math.round(hardware.power.watts)} W` : '');
+  h.cpu.card.dataset.sev = cpu.usagePct >= 90 || (cpuTemp != null && cpuTemp >= 85) ? 'bad' : cpu.usagePct >= 75 ? 'warn' : '';
+  updateSpark(h.cpu.svg, history, 'cpuPct', 100);
+  if (h.cpu.cores.length) {
+    for (let i = 0; i < coreCount; i++) {
+      const p = cpu.perCorePct[i] || 0;
+      const sp = h.cpu.cores[i];
+      const scale = (Math.max(8, Math.min(100, p)) / 100).toFixed(3);
+      if (sp.dataset.s !== scale) {
+        sp.dataset.s = scale;
+        sp.style.transform = `scaleY(${scale})`;
+        sp.title = `Core ${i}: ${p}%`;
+      }
+      const col = levelColor(p) || C.cpu;
+      if (sp.dataset.c !== col) {
+        sp.dataset.c = col;
+        sp.style.background = col;
+      }
     }
   }
-  setText(h.cpu.info, `${cpu.cores} threads · ${(cpu.avgMhz / 1000).toFixed(1)} GHz`);
+  setText(h.cpu.info, `${cpu.cores}T · ${(cpu.avgMhz / 1000).toFixed(1)} GHz`);
   setText(h.cpu.load, String(cpu.loadAvg[0]));
 
-  // Memory in-place update
+  // Memory
   setText(h.mem.free, `${fmtBytes(mem.available)} free`);
   setText(h.mem.val, mem.usedPct.toFixed(0));
-  setText(h.mem.sub, `% · ${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}`);
-  updateSpark(h.mem.poly, h.mem.area, 'memPct');
-  updateBarSpan(h.mem.swapBar, mem.swapPct, level(mem.swapPct) || C.warn);
+  setText(h.mem.sub, `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`);
+  h.mem.card.dataset.sev = mem.usedPct >= 92 ? 'bad' : mem.usedPct >= 80 ? 'warn' : '';
+  updateSpark(h.mem.svg, history, 'memPct', 100);
+  updateBarSpan(h.mem.swapBar, mem.swapPct, levelColor(mem.swapPct) || C.warn);
   setText(h.mem.swapVal, fmtBytes(mem.swapUsed));
   setText(h.mem.cache, fmtBytes(mem.cached + mem.buffers));
   setText(h.mem.tmpfs, fmtBytes(mem.shared));
 
-  // GPU in-place update
+  // GPU
   if (gpuAvail) {
     const vram = gpu.memTotalMB ? (gpu.memUsedMB / gpu.memTotalMB) * 100 : 0;
-    setText(h.gpu.temp, gpu.tempC != null ? `${gpu.tempC}°C` : '');
+    setText(h.gpu.temp, gpu.tempC != null ? fmtTemp(gpu.tempC, tu) : '');
+    h.gpu.temp.className = `m-top-right num ${tempSev(gpu.tempC, 'GPU')}`;
     setText(h.gpu.val, String(gpu.utilPct ?? 0));
-    setText(h.gpu.pwr, `% · ${Math.round(gpu.powerDrawW || 0)} W`);
-    updateSpark(h.gpu.poly, h.gpu.area, 'gpuPct');
+    setText(h.gpu.pwr, gpu.powerDrawW != null ? `${Math.round(gpu.powerDrawW)} W` : '');
+    h.gpu.card.dataset.sev = (gpu.tempC != null && gpu.tempC >= 85) ? 'bad' : vram >= 92 ? 'warn' : '';
+    updateSpark(h.gpu.svg, history, 'gpuPct', 100);
     updateBarSpan(h.gpu.vramBar, vram, C.gpu);
-    setText(h.gpu.vramVal, `${(gpu.memUsedMB / 1024).toFixed(1)} / ${(gpu.memTotalMB / 1024).toFixed(0)} GB`);
+    setText(h.gpu.vramVal, `${(gpu.memUsedMB / 1024).toFixed(1)}/${(gpu.memTotalMB / 1024).toFixed(0)} GB`);
     setText(h.gpu.name, gpu.name.replace('NVIDIA GeForce ', ''));
     setText(h.gpu.fan, `${gpu.fanPct ?? 0}%`);
   }
 
-  // Disk & I/O in-place update
-  setText(h.disk.procs, `${processes.totalCount} procs`);
+  // Storage & I/O
+  setText(h.disk.free, root ? `${fmtBytes(root.availBytes)} free` : '');
   setText(h.disk.val, root ? root.usedPct.toFixed(0) : '–');
-  setText(h.disk.sub, root ? `% · ${fmtBytes(root.usedBytes)} of ${fmtBytes(root.totalBytes)}` : '');
+  setText(h.disk.sub, root ? `${fmtBytes(root.usedBytes)} / ${fmtBytes(root.totalBytes)}` : '');
+  h.disk.card.dataset.sev = root && root.usedPct >= 95 ? 'bad' : root && root.usedPct >= 85 ? 'warn' : '';
   if (root) {
-    updateBarSpan(h.disk.rootBar, root.usedPct, level(root.usedPct) || C.disk);
-    setText(h.disk.rootFree, `${fmtBytes(root.availBytes)} free`);
+    updateBarSpan(h.disk.rootBar, root.usedPct, levelColor(root.usedPct, 80, 92) || C.disk);
+    setText(h.disk.rootFree, `${fmtBytes(root.availBytes)}`);
   }
   if (nvme && h.disk.nvmeBar) {
-    updateBarSpan(h.disk.nvmeBar, nvme.usedPct, level(nvme.usedPct) || C.disk);
-    setText(h.disk.nvmeFree, `${fmtBytes(nvme.availBytes)} free`);
+    updateBarSpan(h.disk.nvmeBar, nvme.usedPct, levelColor(nvme.usedPct, 80, 92) || C.disk);
+    setText(h.disk.nvmeFree, `${fmtBytes(nvme.availBytes)}`);
   }
-  setText(h.disk.rx, fmtRate(system.network.rxBytesPerSec));
-  setText(h.disk.tx, fmtRate(system.network.txBytesPerSec));
-  setText(h.disk.dr, fmtRate(system.diskIo.readBytesPerSec));
-  setText(h.disk.dw, fmtRate(system.diskIo.writeBytesPerSec));
+  const fmtShortIo = (b) => {
+    if (!Number.isFinite(b) || b < 1024) return `${Math.round(b || 0)}B`;
+    if (b < 1024 ** 2) return `${(b / 1024).toFixed(0)}K`;
+    if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)}M`;
+    return `${(b / 1024 ** 3).toFixed(1)}G`;
+  };
+  setText(h.disk.net, `↓ ${fmtShortIo(system.network.rxBytesPerSec)} ↑ ${fmtShortIo(system.network.txBytesPerSec)}`);
+  setText(h.disk.dio, `R ${fmtShortIo(system.diskIo.readBytesPerSec)} W ${fmtShortIo(system.diskIo.writeBytesPerSec)}`);
 }
 
-/* ---------- Revision-gated sections (skipped completely when unchanged) ---------- */
+/* ---------- AI Capacity & Accounts ---------- */
 
-// Provider dot, using the instance's T3 accent colour when it has one.
-function pdot(a) {
-  const c = /^#[0-9a-f]{3,8}$/i.test(a.color || '') ? ` style="background:${a.color}"` : '';
-  return `<span class="pdot p-${esc(a.provider)}"${c}></span>`;
+function limitForecastMap() {
+  const f = getForecasts();
+  const map = new Map();
+  for (const item of f?.limits || []) {
+    if (item.willHit) map.set(`${item.id}:${item.win}`, item);
+  }
+  return map;
 }
 
-function miniBar(pct, label, short) {
-  const ok = Number.isFinite(pct);
-  const v = ok ? Math.max(0, Math.min(100, pct)) : 0;
-  const c = v >= 90 ? 'var(--bad)' : v >= 70 ? 'var(--warn)' : 'var(--ok)';
-  return `<span class="mb" title="${esc(label)}"><em>${short}</em><span class="bar"><span style="width:${v}%;background:${c}"></span></span><b class="num">${ok ? `${Math.round(v)}%` : '–'}</b></span>`;
+function diskForecastMap() {
+  const f = getForecasts();
+  const map = new Map();
+  for (const d of f?.disks || []) {
+    if (d.status === 'ok' && d.etaMs < 365 * 86_400_000) map.set(d.mount, d);
+  }
+  return map;
 }
 
-const isErr = (a) => a.status === 'error' || (!a.updatedAt && a.note && !Number.isFinite(a.weeklyUsedPct) && !Number.isFinite(a.sessionUsedPct));
-const errLabel = (a) => (/sign|verif/i.test(a.note || '') ? 'needs sign-in' : a.status === 'error' ? 'error' : 'unavailable');
-// The window that is holding the account back, for "resets in …" hints.
-const cappedReset = (a) => resetIn((a.sessionUsedPct ?? 0) >= 100 ? a.sessionResetsAt : a.weeklyResetsAt);
-const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-// One-line account summary for the Overview tab.
-function compactLimit(a) {
-  const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>`;
-  if (a.status === 'untracked') return `<div class="cl untracked">${name}<span class="cl-note">no limits</span></div>`;
-  if (isErr(a)) return `<div class="cl err" title="${esc(a.note || '')}">${name}<span class="cl-note warn">${errLabel(a)}</span></div>`;
-  if (!Number.isFinite(a.sessionUsedPct) && !Number.isFinite(a.weeklyUsedPct)) return `<div class="cl err">${name}<span class="cl-note">checking…</span></div>`;
-  // The reset time for a capped account is in the attention strip and the row tooltip.
-  const tip = a.limitReached ? ` title="${esc(`At limit · ${cappedReset(a)}`)}"` : '';
-  return `<div class="cl ${a.limitReached ? 'capped' : ''}"${tip}><span class="cl-n">${name}</span>${miniBar(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h')}${miniBar(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk')}</div>`;
+function syncLimitsModeButtons() {
+  const mode = getPrefs().limitsMode;
+  for (const group of document.querySelectorAll('[data-limits-mode]')) {
+    for (const b of group.querySelectorAll('button[data-mode]')) {
+      b.classList.toggle('active', b.dataset.mode === mode);
+    }
+  }
 }
 
-// One window (5-hour / weekly) cell of the AI limits table.
-function limitWin(pct, label, resetIso) {
-  const ok = Number.isFinite(pct);
-  const v = ok ? Math.max(0, Math.min(100, pct)) : 0;
-  const c = level(v) || C.ok;
-  return `<div class="lw"><div class="lw-top"><em>${esc(label)}</em><b class="num" style="${ok && v >= 70 ? `color:${c}` : ''}">${ok ? `${Math.round(pct)}%` : '–'}</b></div>${bar(v, ok ? c : '#3a4152')}<small>${esc(ok ? resetIn(resetIso) || '' : '')}</small></div>`;
+function meterColor(usedPct) {
+  return usedPct >= 90 ? C.bad : usedPct >= 70 ? C.warn : C.ok;
 }
 
-function limitRow(a) {
-  let tag = '<span class="tag">checking</span>';
-  if (a.limitReached) tag = '<span class="tag bad">at limit</span>';
-  else if (a.status === 'ok') tag = `<span class="tag ok">${esc(a.plan || 'ok')}</span>`;
-  else if (a.stale && a.updatedAt) tag = '<span class="tag warn">cached</span>';
-  else if (a.status === 'rate-limited') tag = '<span class="tag warn">stale</span>';
-  else if (a.status === 'error') tag = '<span class="tag bad">error</span>';
-  else if (a.status === 'untracked') tag = '<span class="tag">no limits</span>';
-  const name = `<div class="lt-name">${pdot(a)}<span class="name">${esc(a.label)}</span>${a.subtitle ? `<span class="sub">${esc(a.subtitle)}</span>` : ''}${tag}</div>`;
-  if (a.status === 'untracked') return `<div class="lt-row muted-row">${name}<div class="lt-note muted">${esc(a.provider)} has no usage-limit API to read</div></div>`;
-  if (isErr(a)) return `<div class="lt-row err">${name}<div class="lt-note">${esc(a.note || 'Unavailable')}</div></div>`;
-  const note = a.note ? `<div class="lt-sub">${a.stale && a.updatedAt ? `Last good ${ago(new Date(a.updatedAt).toISOString())} · ` : ''}${esc(a.note)}</div>` : '';
-  return `<div class="lt-row ${a.limitReached ? 'capped' : ''}">${name}${limitWin(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt)}${limitWin(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt)}${note}</div>`;
+function displayPct(usedPct, mode) {
+  if (!Number.isFinite(usedPct)) return null;
+  const clamped = Math.max(0, Math.min(100, usedPct));
+  return mode === 'left' ? Math.round(100 - clamped) : Math.round(clamped);
+}
+
+function compactLimitRow(a, mode, pins, fMap) {
+  const pinned = pins.has(a.id);
+  const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>${pinned ? '<span class="pin-mark" title="Pinned">★</span>' : ''}`;
+
+  if (a.status === 'untracked') {
+    return `<div class="cl err" data-acct="${esc(a.id)}"><span class="cl-n">${name}</span><span class="cl-note">untracked</span></div>`;
+  }
+  if (isLimitErr(a)) {
+    return `<div class="cl err" data-acct="${esc(a.id)}" title="${esc(a.note || '')}"><span class="cl-n">${name}</span><span class="cl-note warn">${limitErrLabel(a)}</span></div>`;
+  }
+  if (!Number.isFinite(a.sessionUsedPct) && !Number.isFinite(a.weeklyUsedPct)) {
+    return `<div class="cl err" data-acct="${esc(a.id)}"><span class="cl-n">${name}</span><span class="cl-note">checking…</span></div>`;
+  }
+
+  const mini = (used, label, short, winKey) => {
+    const ok = Number.isFinite(used);
+    const val = displayPct(used, mode);
+    const col = ok ? meterColor(used) : 'var(--faint)';
+    const eta = fMap.get(`${a.id}:${winKey}`);
+    const tip = `${label}: ${ok ? `${Math.round(used)}% used (${Math.round(100 - used)}% left)` : 'n/a'}${eta ? ` · hits cap ~${fmtEta(eta.etaMs)}` : ''}`;
+    return `<span class="mb" title="${esc(tip)}"><em>${short}</em><span class="bar"><span style="width:${ok ? val : 0}%;background:${col}"></span></span><b class="num" style="${ok && used >= 90 ? `color:${C.bad}` : ''}">${ok ? `${val}%` : '–'}</b></span>`;
+  };
+
+  const resetTip = a.limitReached ? ` · resets ${cappedReset(a)}` : '';
+  return `<div class="cl ${a.limitReached ? 'capped' : ''}" data-acct="${esc(a.id)}" title="${esc(`${a.label}${resetTip}`)}">
+    <span class="cl-n">${name}</span>
+    ${mini(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h', 'session')}
+    ${mini(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk', 'weekly')}
+  </div>`;
+}
+
+function fullLimitRow(a, mode, pins, fMap) {
+  const pinned = pins.has(a.id);
+  let tag = '';
+  if (a.limitReached) tag = `<span class="tag bad">At limit ${esc(cappedReset(a))}</span>`;
+  else if (a.status === 'error') tag = `<span class="tag bad">${esc(limitErrLabel(a))}</span>`;
+  else if (a.status === 'rate-limited') tag = '<span class="tag warn">Rate-limited</span>';
+  else if (a.stale && a.updatedAt) tag = '<span class="tag">Cached</span>';
+  else if (a.status === 'untracked') tag = '<span class="tag">Untracked</span>';
+  else if (a.plan) tag = `<span class="tag">${esc(a.plan)}</span>`;
+
+  const pinBtn = `<button type="button" class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-acct="${esc(a.id)}" title="${pinned ? 'Unpin from Overview' : 'Pin to Overview'}">${pinned ? '★' : '☆'}</button>`;
+  const name = `<div class="lt-name">${pinBtn}${pdot(a)}<span class="name" data-acct="${esc(a.id)}" style="cursor:pointer">${esc(a.label)}</span>${tag}</div>`;
+
+  if (a.status === 'untracked') {
+    return `<div class="lt-row muted-row">${name}<div class="lt-note muted">No limit API</div></div>`;
+  }
+  if (isLimitErr(a)) {
+    return `<div class="lt-row">${name}<div class="lt-note">${esc(a.note || 'Unavailable')}</div></div>`;
+  }
+
+  const winCell = (used, label, resetIso, winKey) => {
+    const ok = Number.isFinite(used);
+    const val = displayPct(used, mode);
+    const col = ok ? meterColor(used) : 'var(--faint)';
+    const eta = fMap.get(`${a.id}:${winKey}`);
+    const suffix = mode === 'left' ? '% left' : '%';
+    return `<div class="lw">
+      <div class="lw-top">
+        <em>${esc(label)}</em>
+        <b class="num" style="${ok && used >= 70 ? `color:${col}` : ''}">${ok ? `${val}${suffix}` : '—'}</b>
+      </div>
+      ${barHtml(ok ? val : 0, col)}
+      <div class="lw-sub">
+        <span>${esc(ok ? resetIn(resetIso) : '')}</span>
+        ${eta ? `<span class="lw-eta">~${fmtEta(eta.etaMs)} to cap</span>` : ''}
+      </div>
+    </div>`;
+  };
+
+  const extraNote = a.note
+    ? `<div class="lt-sub"><span>${a.stale && a.updatedAt ? `${ago(a.updatedAt)} · ` : ''}${esc(a.note)}</span></div>`
+    : '';
+
+  return `<div class="lt-row ${a.limitReached ? 'capped' : ''}">
+    ${name}
+    ${winCell(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt, 'session')}
+    ${winCell(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt, 'weekly')}
+    ${extraNote}
+  </div>`;
+}
+
+function sortAccounts(accounts, sortMode, pins) {
+  return [...accounts].sort((x, y) => {
+    const px = pins.has(x.id) ? 1 : 0;
+    const py = pins.has(y.id) ? 1 : 0;
+    if (px !== py) return py - px;
+
+    if (sortMode === 'name') return (x.label || '').localeCompare(y.label || '');
+    if (sortMode === 'reset') {
+      const rx = Math.min(Date.parse(x.sessionResetsAt) || Infinity, Date.parse(x.weeklyResetsAt) || Infinity);
+      const ry = Math.min(Date.parse(y.sessionResetsAt) || Infinity, Date.parse(y.weeklyResetsAt) || Infinity);
+      return rx - ry;
+    }
+    if (sortMode === 'pressure') {
+      const ux = x.limitReached ? 200 : isLimitErr(x) || x.status === 'untracked' ? -1 : accountMaxUsed(x);
+      const uy = y.limitReached ? 200 : isLimitErr(y) || y.status === 'untracked' ? -1 : accountMaxUsed(y);
+      return uy - ux;
+    }
+    // Default: 'headroom' — best available accounts first!
+    return accountHeadroom(y) - accountHeadroom(x);
+  });
 }
 
 function renderLimits(l, force = false) {
@@ -357,16 +504,101 @@ function renderLimits(l, force = false) {
   if (!force && renderedRevs.limits === revs.limits) return;
   renderedRevs.limits = revs.limits;
 
-  const meta = l.refreshing ? 'Refreshing…' : l.updatedAt ? `updated ${fmtClock(l.updatedAt)}` : 'waiting…';
-  setText($('limits-meta'), meta);
+  const prefs = getPrefs();
+  const mode = prefs.limitsMode;
+  const pins = new Set(prefs.pinnedAccounts);
+  const hidden = new Set(prefs.hiddenAccounts);
+  const fMap = limitForecastMap();
+  syncLimitsModeButtons();
+
+  const meta = l.refreshing ? 'Refreshing…' : l.updatedAt ? fmtClock(l.updatedAt) : 'Waiting…';
+  setText($('limits-meta'), `${l.accounts.length} accounts · ${meta}`);
+
+  const readyCount = l.accounts.filter((a) => !a.limitReached && !isLimitErr(a) && a.status !== 'untracked' && accountHeadroom(a) > 10).length;
   const capped = l.accounts.filter((a) => a.limitReached).length;
-  setText($('ov-limits-meta'), `${l.accounts.length} accounts${capped ? ` · ${capped} capped` : ''} · ${meta}`);
-  // Most pressing first: capped, then by the fuller window; errors and untracked last.
-  const rank = (a) => (a.limitReached ? 1000 : isErr(a) || a.status === 'untracked' ? -1 : Math.max(a.sessionUsedPct ?? 0, a.weeklyUsedPct ?? 0));
-  const sorted = [...l.accounts].sort((x, y) => rank(y) - rank(x));
-  $('limits-compact').innerHTML = sorted.map(compactLimit).join('');
-  $('limits-grid').innerHTML = sorted.map(limitRow).join('');
+  setText($('ov-limits-meta'), `${readyCount} ready${capped ? ` · ${capped} capped` : ''}`);
+
+  // Overview widget
+  const compactEl = $('limits-compact');
+  if (compactEl && compactEl.offsetParent) {
+    let ovList = l.accounts.filter((a) => !hidden.has(a.id));
+    if (!prefs.showUntrackedAi) ovList = ovList.filter((a) => a.status !== 'untracked');
+    if (ovLimitsFilter === 'ready') ovList = ovList.filter((a) => accountHeadroom(a) > 10);
+    const sortMode = mode === 'left' ? 'headroom' : 'pressure';
+    ovList = sortAccounts(ovList, sortMode, pins);
+    compactEl.innerHTML = ovList.length
+      ? ovList.map((a) => compactLimitRow(a, mode, pins, fMap)).join('')
+      : '<div class="empty">No matching accounts</div>';
+  }
+
+  // Full AI view
+  if (getActiveTab() === 'ai') {
+    const providers = [...new Set(l.accounts.map((a) => a.provider).filter(Boolean))];
+    const pBar = $('ai-providers');
+    if (pBar) {
+      const chips = ['all', ...providers];
+      pBar.innerHTML = chips.map((p) => `<button type="button" class="pill ${aiProvider === p ? 'active' : ''}" data-prov="${esc(p)}">${p === 'all' ? 'All' : esc(p)}</button>`).join('');
+    }
+    const q = aiQuery.trim().toLowerCase();
+    let list = l.accounts.filter((a) => {
+      if (!prefs.showUntrackedAi && a.status === 'untracked' && aiProvider === 'all' && !q) return false;
+      if (aiProvider !== 'all' && a.provider !== aiProvider) return false;
+      if (q && !`${a.label} ${a.provider} ${a.plan || ''} ${a.subtitle || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    list = sortAccounts(list, aiSort, pins);
+    $('limits-grid').innerHTML = list.length
+      ? list.map((a) => fullLimitRow(a, mode, pins, fMap)).join('')
+      : '<div class="empty">No matching accounts</div>';
+  }
 }
+
+/* ---------- Active Agents (T3 Code) ---------- */
+
+const HEALTH_LABEL = { cpu: 'High CPU', rss: 'High RAM', procs: 'Proc spike' };
+
+function agentRowHtml(a, idx) {
+  const issues = a.health?.issues || [];
+  const treeProcs = a.tree?.procs > 1 ? ` · ${a.tree.procs} procs` : '';
+  const workspace = shortWorkspace(a.workspace) || a.workspace || 'No workspace';
+  const badge = issues.length
+    ? `<span class="tag bad">${esc(issues.map((i) => HEALTH_LABEL[i.kind] || i.kind).join(' · '))}</span>`
+    : '';
+  return `<div class="agent-row ${issues.length ? 'alert-row' : ''}" data-agent-idx="${idx}">
+    <div class="agent-primary">${pdot(a)}<span>${esc(workspace)}</span>${badge}</div>
+    <div class="agent-sub">${esc(a.account || a.provider)}${a.model ? ` · ${esc(shortModel(a.model))}` : ''}${treeProcs}</div>
+    <div class="agent-stats num"><b>${a.cpuPct.toFixed(0)}%</b><small>${fmtBytes(a.tree?.rssBytes || a.rssBytes)}</small></div>
+  </div>`;
+}
+
+function renderT3(t3, force = false) {
+  if (!t3) return;
+  if (!force && renderedRevs.t3 === revs.t3) return;
+  renderedRevs.t3 = revs.t3;
+
+  setText($('t3-meta'), `${t3.service.active ? 'active' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
+  setText($('ov-agents-meta'), `${t3.agents.length} running`);
+
+  const stuckHtml = (t3.health?.stuck || []).map((r) => `
+    <div class="agent-row warn-row">
+      <div class="agent-primary"><span class="tag warn">Stuck ${r.idleMin}m</span><span>${esc(r.project || r.title || 'Thread')}</span></div>
+      <div class="agent-sub">${esc(r.title || '')}</div>
+    </div>`).join('');
+
+  const sortedAgents = [...t3.agents].map((a, origIdx) => ({ a, origIdx }))
+    .sort((x, y) => (y.a.health?.issues?.length || 0) - (x.a.health?.issues?.length || 0) || y.a.cpuPct - x.a.cpuPct || y.a.rssBytes - x.a.rssBytes);
+
+  const body = stuckHtml + (sortedAgents.length
+    ? sortedAgents.map(({ a, origIdx }) => agentRowHtml(a, origIdx)).join('')
+    : '<div class="empty">No agents running</div>');
+
+  if ($('ov-agents')?.offsetParent) $('ov-agents').innerHTML = body;
+  if (getActiveTab() === 'agents' && $('agents')) $('agents').innerHTML = body;
+}
+
+/* ---------- GitHub Runners ---------- */
+
+const runnerState = (r) => (!r.service.active ? 'down' : r.busy ? 'busy' : 'idle');
 
 function renderRunners(rd, force = false) {
   if (!rd?.runners) return;
@@ -374,218 +606,496 @@ function renderRunners(rd, force = false) {
   renderedRevs.runners = revs.runners;
 
   const { runners, summary, alerts } = rd;
-  setText($('runners-meta'), `${summary.busy} busy · ${summary.total - summary.busy} idle · _work ${fmtBytes(summary.totalWorkBytes)}`);
-  setText($('ov-runners-meta'), `${summary.busy}/${summary.total} busy`);
-  $('runners-alerts').innerHTML = alerts.map((a) => `<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`).join('');
-  if (!runners.length) {
-    $('runners-grid').innerHTML = '<div class="empty">No runners found</div>';
-    $('ov-runners').innerHTML = '<div class="empty">No runners found</div>';
-    return;
+  const downCount = runners.filter((r) => !r.service.active).length;
+  setText($('runners-meta'), `${summary.busy}/${summary.total} busy${downCount ? ` · ${downCount} down` : ''} · ${fmtBytes(summary.totalWorkBytes)} _work`);
+  setText($('ov-runners-meta'), `${summary.busy}/${summary.active ?? summary.total} busy${downCount ? ` · ${downCount} down` : ''}`);
+
+  // Overview adaptive widget: busy jobs listed first, then compact matrix
+  const ovEl = $('ov-runners');
+  if (ovEl && ovEl.offsetParent) {
+    if (!runners.length) {
+      ovEl.innerHTML = '<div class="empty">No runners</div>';
+    } else {
+      const busyRunners = runners.filter((r) => r.busy);
+      const busyHtml = busyRunners.length
+        ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}"><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
+        : '';
+      const matrix = `<div class="runner-matrix">${runners.map((r) => {
+        const st = runnerState(r);
+        const short = r.name.replace(/^.*-(\d+)$/, '#$1');
+        return `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
+      }).join('')}</div>`;
+      ovEl.innerHTML = busyHtml + matrix;
+    }
   }
-  const st = (r) => (!r.service.active ? 'down' : r.busy ? 'busy' : 'idle');
-  $('runners-grid').innerHTML = runners.map((r) => {
-    const state = st(r);
-    let job = '<span class="muted">No jobs yet</span>';
-    if (r.busy && r.currentJob) job = esc(r.currentJob);
-    else if (r.lastJob) job = esc(r.lastJob.name);
-    const res = r.lastJob?.result?.toLowerCase();
-    const last = r.busy ? '<span class="rl-res busy">running</span>'
-      : r.lastJob ? `<span class="rl-res ${res === 'succeeded' ? 'ok' : 'fail'}" title="${esc(r.lastJob.result)}">${res === 'succeeded' ? '✓' : '✕'} ${ago(r.lastJob.finishedAt)}</span>` : '<span></span>';
-    return `<div class="rl ${state}">
-      <span class="rl-dot"></span><b>${esc(r.name)}</b>
-      <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || '')}">${job}</span>
-      ${last}
-      <span class="num muted">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · <span class="fail">${r.service.nRestarts}↻</span>` : ''}</span>
-    </div>`;
-  }).join('');
-  $('ov-runners').innerHTML = runners.map((r) => {
-    const state = st(r);
-    const job = r.busy && r.currentJob ? r.currentJob : state;
-    return `<div class="or ${state}" title="${esc(`${r.name}: ${r.busy ? r.currentJob || 'busy' : state}`)}"><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(job)}</span></div>`;
-  }).join('');
+
+  // Machine full runners list
+  if (getActiveTab() === 'machine') {
+    const downNames = runners.filter((r) => !r.service.active).map((r) => r.name);
+    const otherAlerts = alerts.filter((a) => !/inactive|dead|down/i.test(a.message));
+    const banners = [];
+    if (downNames.length === 1) banners.push(`<div class="banner bad">${esc(downNames[0])} is offline</div>`);
+    else if (downNames.length > 1) banners.push(`<div class="banner bad">${downNames.length} runners offline (${esc(downNames.join(', '))})</div>`);
+    for (const a of otherAlerts.slice(0, 2)) {
+      banners.push(`<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`);
+    }
+    $('runners-alerts').innerHTML = banners.join('');
+
+    const issueCount = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0).length;
+    const issBtn = document.querySelector('#runners-filter button[data-f="issues"]');
+    if (issBtn) issBtn.textContent = issueCount ? `Issues (${issueCount})` : 'Issues';
+    let list = runners;
+    if (runnersFilter === 'busy') list = runners.filter((r) => r.busy);
+    else if (runnersFilter === 'issues') list = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0);
+
+    const canAct = actionsEnabled();
+    $('runners-grid').innerHTML = list.length
+      ? list.map((r) => {
+          const st = runnerState(r);
+          const job = r.busy && r.currentJob ? esc(r.currentJob) : r.lastJob ? esc(r.lastJob.name) : '<span class="faint">Idle</span>';
+          const res = r.lastJob?.result?.toLowerCase();
+          const last = r.busy
+            ? '<span class="rl-res busy">running</span>'
+            : r.lastJob
+              ? `<span class="rl-res ${res === 'succeeded' ? 'ok' : 'fail'}">${res === 'succeeded' ? '✓' : '✕'} ${ago(r.lastJob.finishedAt)}</span>`
+              : '<span></span>';
+          const restartBtn = canAct && r.service?.unit
+            ? `<button type="button" class="btn ghost xs" data-restart-unit="${esc(r.service.unit)}" data-restart-name="${esc(r.name)}" title="Restart runner">↻</button>`
+            : '<span></span>';
+          return `<div class="rl ${st}" data-runner="${esc(r.name)}">
+            <span class="rl-dot"></span>
+            <b>${esc(r.name)}</b>
+            <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || r.repo || '')}">${job}</span>
+            ${last}
+            <span class="rl-work num ${r.workWarn ? 'warn' : ''}">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · ${r.service.nRestarts}↻` : ''}</span>
+            ${restartBtn}
+          </div>`;
+        }).join('')
+      : `<div class="empty">${runners.length ? 'No matching runners' : 'No runners found'}</div>`;
+  }
 }
 
-const HEALTH_LABEL = { cpu: 'High CPU', rss: 'High memory', procs: 'Process pile-up' };
-function healthBadge(a) {
-  const issues = a.health?.issues;
-  if (!issues?.length) return '';
-  return ` <span class="badge-health" title="${esc(issues.map((i) => i.detail).join('; '))}">${issues.map((i) => HEALTH_LABEL[i.kind]).join(' · ')}</span>`;
+/* ---------- Thermals & Power ---------- */
+
+function renderSensors(s) {
+  const sensors = s.hardware?.sensors || [];
+  const gpu = s.hardware?.gpu;
+  const pwr = s.hardware?.power;
+  const tu = getPrefs().tempUnit;
+
+  // Deduplicate redundant NVMe Sensor 1 when Composite exists, and format clean labels
+  const compositeChips = new Set(sensors.filter((x) => x.label === 'Composite').map((x) => x.chip));
+  const dimmSeen = { n: 0 };
+  const chips = [];
+  for (const x of sensors) {
+    if (x.label === 'Sensor 1' && compositeChips.has(x.chip)) continue;
+    let lbl;
+    if (x.chip === 'CPU') lbl = x.label === 'Tctl' ? 'CPU' : `CPU ${x.label}`;
+    else if (x.chip.startsWith('nvme ')) lbl = x.chip.replace(/^nvme\s+nvme/i, 'NVMe ');
+    else if (x.chip === 'DDR5 DIMM') { dimmSeen.n += 1; lbl = `DIMM ${dimmSeen.n}`; }
+    else lbl = x.label === 'temp1' || x.label === 'Composite' ? x.chip : `${x.chip} ${x.label}`;
+    const hist = x.chip === 'CPU' ? ' data-history="m-cpu" data-metric="cpuTemp"' : '';
+    chips.push({ label: lbl, val: fmtTempPrecise(x.tempC, tu), sev: tempSev(x.tempC, x.chip), hist });
+  }
+  if (gpu?.available) {
+    if (gpu.tempC != null) chips.push({ label: 'GPU', val: fmtTempPrecise(gpu.tempC, tu), sev: tempSev(gpu.tempC, 'GPU'), hist: ' data-history="m-gpu" data-metric="gpuTemp"' });
+    if (gpu.powerDrawW != null) chips.push({ label: 'GPU pwr', val: `${Math.round(gpu.powerDrawW)}/${Math.round(gpu.powerLimitW || 0)}W`, sev: '', hist: ' data-history="m-gpu"' });
+  }
+  if (pwr?.watts != null) {
+    chips.push({ label: 'CPU pwr', val: `${Math.round(pwr.watts)} W`, sev: '', hist: '' });
+  }
+
+  if (getActiveTab() === 'machine' && $('sensors-strip')) {
+    $('sensors-strip').innerHTML = chips.map((c) => `<div class="s-pill ${c.sev}${c.hist ? ' clickable' : ''}"${c.hist}><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></div>`).join('');
+  }
+  if ($('ov-thermals')?.offsetParent) {
+    $('ov-thermals').innerHTML = chips.slice(0, 8).map((c) => `<div class="sensor-chip ${c.sev}${c.hist ? ' clickable' : ''}"${c.hist}><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></div>`).join('') || '<div class="empty">No sensors</div>';
+  }
 }
 
-function renderT3(t3, force = false) {
-  if (!force && renderedRevs.t3 === revs.t3) return;
-  renderedRevs.t3 = revs.t3;
-
-  setText($('t3-meta'), `${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
-  const agents = t3.agents.length
-    ? t3.agents.map((a) => `<div class="agent">
-        <span class="who">${pdot(a)}${esc(a.account || a.provider)}${healthBadge(a)}</span>
-        <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace)}${a.model ? ` <span class="model">${esc(a.model)}</span>` : ''}</span>
-        <span class="n num">${a.cpuPct.toFixed(0)}%</span>
-        <span class="n num">${fmtBytes(a.rssBytes)}</span>
-      </div>`).join('')
-    : '<div class="empty">No agents running</div>';
-  const stuck = (t3.health?.stuck || []).map((r) => `<div class="health-row"><span class="badge-health" title="No T3 activity for ${r.idleMin} minutes">Stuck ${r.idleMin}m</span> ${esc([r.project, r.title].filter(Boolean).join(' · '))}</div>`).join('');
-  $('agents').innerHTML = stuck + agents;
-
-  setText($('ov-agents-meta'), `${t3.agents.length} running`);
-  $('ov-agents').innerHTML = (stuck + (t3.agents.length
-    ? t3.agents.map((a) => `<div class="oa">
-        <span class="who">${pdot(a)}${esc(a.account || a.provider)}${healthBadge(a)}</span>
-        <span class="n num">${a.cpuPct.toFixed(0)}%</span>
-        <span class="ws" title="${esc(a.workspace)}">${esc(a.workspace.split(' / ')[0] || a.workspace)}${a.model ? ` · ${esc(a.model.replace(/^claude-/, ''))}` : ''}</span>
-      </div>`).join('')
-    : '<div class="empty">No agents running</div>'));
-}
+/* ---------- Processes ---------- */
 
 function renderProcs(force = false) {
-  if (!snap) return;
+  if (!snap?.processes) return;
   if (!force && renderedRevs.processes === revs.processes) return;
   renderedRevs.processes = revs.processes;
 
-  const list = (procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem).slice(0, 15);
-  $('procs').innerHTML = list.map((p) => `<div class="proc">
-      <span class="pn" title="${esc(p.cmd)}">${esc(p.comm)}<span>${p.pid}</span></span>
+  const total = snap.processes.totalCount;
+  setText($('procs-meta'), `${total} total`);
+  setText($('ov-procs-meta'), `${total} total`);
+
+  // Optional Overview widget
+  if ($('ov-procs')?.offsetParent) {
+    const top = snap.processes.topCpu.slice(0, 6);
+    $('ov-procs').innerHTML = `<table>${top.map((p) => `<tr><td title="${esc(p.cmd)}">${esc(p.comm)}</td><td class="r num">${p.cpuPct.toFixed(1)}%</td><td class="r num muted">${fmtBytes(p.rssBytes)}</td></tr>`).join('')}</table>`;
+  }
+
+  if (getActiveTab() !== 'machine') return;
+  const raw = procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem;
+  const q = procQuery.trim().toLowerCase();
+  const list = (q ? raw.filter((p) => `${p.comm} ${p.cmd} ${p.pid}`.toLowerCase().includes(q)) : raw).slice(0, 15);
+  const canAct = actionsEnabled();
+
+  const header = '<div class="proc proc-head"><span>Process</span><span class="n">PID</span><span class="n">CPU</span><span class="n">RAM</span></div>';
+  const rows = list.map((p) => {
+    const open = expandedProcPid === p.pid;
+    const stopBtn = canAct
+      ? `<button type="button" class="btn danger xs" data-stop-pid="${p.pid}" data-stop-comm="${esc(p.comm)}">Stop</button>`
+      : '';
+    return `<div class="proc" data-proc-pid="${p.pid}">
+      <span class="pn" title="${esc(p.cmd)}">${esc(p.comm)}</span>
+      <span class="n num mono faint">${p.pid}</span>
       <span class="n num">${p.cpuPct.toFixed(1)}%</span>
       <span class="n num">${fmtBytes(p.rssBytes)}</span>
-    </div>`).join('') || '<div class="empty">No data</div>';
+      ${open ? `<div class="proc-detail"><code>${esc(p.cmd || p.comm)}</code>${stopBtn}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  $('procs').innerHTML = header + (rows || '<div class="empty">No matching processes</div>');
 }
+
+/* ---------- Storage, SMART, Docker ---------- */
 
 function renderSmart(sm) {
   const el = $('smart');
-  if (!sm || sm.state === 'pending') { el.innerHTML = ''; return; }
-  if (sm.state !== 'ok') { el.innerHTML = `<div class="empty small">${esc(sm.hint || 'Unavailable')}</div>`; return; }
-  const rate = (d) => (d.writeBytesPerDay == null ? '' : ` · ${fmtBytes(d.writeBytesPerDay)}/day`);
+  const meta = $('smart-meta');
+  if (!el) return;
+  if (!sm || sm.state === 'pending') {
+    setText(meta, '');
+    el.innerHTML = '';
+    return;
+  }
+  if (sm.state !== 'ok') {
+    setText(meta, sm.state === 'missing' ? 'smartctl unavailable' : sm.state);
+    el.innerHTML = `<div class="small muted" title="${esc(sm.hint || '')}">${esc(sm.state === 'missing' ? 'Install smartmontools for drive wear & health.' : sm.hint || 'Unavailable')}</div>`;
+    return;
+  }
+  setText(meta, `${sm.drives.length} drive${sm.drives.length === 1 ? '' : 's'}`);
   el.innerHTML = sm.drives.map((d) => {
     const wear = d.percentUsed;
     const bad = d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0;
-    const errs = d.kind === 'nvme' ? `${d.mediaErrors ?? 0} media errors` : `${d.reallocated ?? 0} reallocated`;
-    return `<div class="dir"><div class="dh"><span>${esc(d.model || d.device)}</span><span class="num">${bad ? 'Attention' : wear == null ? 'OK' : `${wear}% worn`}</span></div>${wear == null ? '' : bar(wear, bad ? C.bad : level(wear) || C.gpu)}<div class="s muted">${d.availableSpare == null ? '' : `${d.availableSpare}% spare · `}${d.bytesWritten == null ? '' : `${fmtBytes(d.bytesWritten)} written${rate(d)} · `}${d.powerOnHours ?? '?'} h · ${esc(errs)}</div></div>`;
+    const rate = d.writeBytesPerDay == null ? '' : ` · ${fmtBytes(d.writeBytesPerDay)}/d`;
+    const errs = d.kind === 'nvme' ? `${d.mediaErrors ?? 0} err` : `${d.reallocated ?? 0} realloc`;
+    return `<div class="dir">
+      <div class="dh">
+        <b>${esc(d.model || d.device)}</b>
+        <span class="num ${bad ? 'tag bad' : ''}">${bad ? 'Attention' : wear == null ? 'OK' : `${wear}% worn`}</span>
+      </div>
+      ${wear == null ? '' : barHtml(wear, bad ? C.bad : levelColor(wear) || C.gpu)}
+      <div class="small muted" style="margin-top:4px">${d.availableSpare == null ? '' : `${d.availableSpare}% spare · `}${d.bytesWritten == null ? '' : `${fmtBytes(d.bytesWritten)}${rate} · `}${d.powerOnHours ?? '?'}h · ${esc(errs)}</div>
+    </div>`;
   }).join('');
 }
 
-// Real disks only (no tmpfs or EFI), with the same bars as the hero card.
-function renderFilesystems(list) {
-  const fs = (list || []).filter((f) => f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
-  $('fs-list').innerHTML = fs.map((f) => `<div class="fs">
-      <div class="dh"><span><b>${esc(f.mount)}</b> <span class="faint">${esc(f.filesystem.replace('/dev/', ''))}</span></span><span class="num">${fmtBytes(f.availBytes)} free of ${fmtBytes(f.totalBytes)}</span></div>
-      ${bar(f.usedPct, level(f.usedPct) || C.disk)}
-    </div>`).join('') || '<div class="empty">No disks found</div>';
-}
-
 function renderStorage(storage, docker, force = false) {
+  if (!storage) return;
   const storageChanged = force || renderedRevs.storage !== revs.storage;
   const dockerChanged = force || renderedRevs.docker !== revs.docker;
+  const dMap = diskForecastMap();
+
+  // Optional Overview Storage widget
+  if ($('ov-storage')?.offsetParent && (storageChanged || dockerChanged)) {
+    const fs = (storage.filesystems || []).filter((f) => f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
+    const buildCache = docker?.df?.find((r) => r.type === 'Build Cache');
+    setText($('ov-storage-meta'), buildCache ? `Docker ${String(buildCache.reclaimable).replace(/\s*\(.*\)/, '')} reclaim` : '');
+    $('ov-storage').innerHTML = fs.map((f) => {
+      const fc = dMap.get(f.mount);
+      return `<div>
+        <div class="dh"><b>${esc(f.mount)}</b><span class="num">${fmtBytes(f.availBytes)} free${fc ? ` · <span class="tag warn">~${fmtEta(fc.etaMs)}</span>` : ''}</span></div>
+        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.disk)}
+      </div>`;
+    }).join('');
+  }
+
+  if (getActiveTab() !== 'storage') return;
 
   if (storageChanged) {
     renderedRevs.storage = revs.storage;
-    setText($('storage-meta'), storage.scanning ? 'scanning…' : '');
+    setText($('storage-meta'), storage.scanning ? 'Scanning…' : '');
     renderSmart(storage.smart);
-    renderFilesystems(storage.filesystems);
-    const dirs = (storage.breakdown || []).filter((d) => d.bytes > 0).slice(0, 14);
+
+    const fs = (storage.filesystems || []).filter((f) => f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
+    $('fs-list').innerHTML = fs.map((f) => {
+      const fc = dMap.get(f.mount);
+      return `<div class="fs-row" data-history="m-disk" data-metric="disk">
+        <div class="dh">
+          <span class="dh-left"><b>${esc(f.mount)}</b><span class="faint mono small">${esc(f.filesystem.replace('/dev/', ''))}</span>${fc ? `<span class="tag warn">full ~${fmtEta(fc.etaMs)}</span>` : ''}</span>
+          <span class="dh-right num"><b>${f.usedPct.toFixed(0)}%</b> · ${fmtBytes(f.availBytes)} free of ${fmtBytes(f.totalBytes)}</span>
+        </div>
+        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.disk, 'md')}
+      </div>`;
+    }).join('') || '<div class="empty">No disks found</div>';
+
+    const allDirs = (storage.breakdown || []).filter((d) => d.bytes > 0);
+    const cats = ['all', ...new Set(allDirs.map((d) => d.category).filter(Boolean))];
+    const filterEl = $('dir-filter');
+    if (filterEl) {
+      filterEl.innerHTML = cats.map((c) => `<button type="button" class="pill ${dirCategory === c ? 'active' : ''}" data-dcat="${esc(c)}">${c === 'all' ? 'All' : esc(c)}</button>`).join('');
+    }
+    const dirs = (dirCategory === 'all' ? allDirs : allDirs.filter((d) => d.category === dirCategory)).slice(0, 14);
     const max = Math.max(1, ...dirs.map((d) => d.bytes));
     $('dirs').innerHTML = dirs.length
-      ? dirs.map((d) => `<div class="dir"><div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num">${fmtBytes(d.bytes)}</span></div>${bar((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}</div>`).join('')
-      : '<div class="empty">Calculating directory sizes…</div>';
+      ? dirs.map((d) => `<div class="dir">
+          <div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num muted">${fmtBytes(d.bytes)}</span></div>
+          ${barHtml((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}
+        </div>`).join('')
+      : '<div class="empty">Calculating sizes…</div>';
   }
 
   if (dockerChanged) {
     renderedRevs.docker = revs.docker;
-    if (!docker?.available) { setText($('docker-meta'), 'unavailable'); $('docker').innerHTML = '<div class="empty small">Docker is not reachable</div>'; return; }
-    setText($('docker-meta'), `${docker.running} running`);
+    if (!docker?.available) {
+      setText($('docker-meta'), 'Unavailable');
+      $('docker').innerHTML = '<div class="empty">Docker daemon unreachable</div>';
+      $('docker-containers').innerHTML = '';
+      return;
+    }
+    setText($('docker-meta'), `${docker.running}/${docker.total} running`);
     const names = { Images: 'Images', Containers: 'Containers', 'Local Volumes': 'Volumes', 'Build Cache': 'Build cache' };
-    $('docker').innerHTML = (docker.df || []).map((r) => `<div class="dk"><div class="k">${esc(names[r.type] || r.type)}</div><div class="v">${esc(r.size)}</div><div class="s">${r.totalCount} · ${esc(String(r.reclaimable).replace(/\s*\(.*\)/, ''))} reclaimable</div></div>`).join('');
+    $('docker').innerHTML = (docker.df || []).map((r) => {
+      const rec = String(r.reclaimable || '0B').replace(/\s*\(.*\)/, '');
+      const bigReclaim = /GB/i.test(rec);
+      return `<div class="dk">
+        <div class="k">${esc(names[r.type] || r.type)}</div>
+        <div class="v num">${esc(r.size)}</div>
+        <div class="s ${bigReclaim ? 'reclaim' : ''}">${r.totalCount} · ${esc(rec)} reclaim</div>
+      </div>`;
+    }).join('');
+
+    const ctrs = docker.containers || [];
+    $('docker-containers').innerHTML = ctrs.map((c) => {
+      const bad = c.state === 'restarting' || c.status.includes('unhealthy');
+      const cls = bad ? 'bad' : c.state === 'running' ? 'running' : '';
+      return `<div class="dc-row ${cls}">
+        <span class="dc-dot"></span>
+        <span class="dc-name" title="${esc(`${c.name} (${c.image})`)}"><b>${esc(c.name)}</b><span>${esc(c.image)}</span></span>
+        <span class="dc-status">${esc(c.status)}</span>
+      </div>`;
+    }).join('');
   }
 }
 
-// Things worth a look, worst first. Each links to the tab that explains it.
+/* ---------- Truthful Attention Strip & Unified Nav Badges ---------- */
+
 function attentionItems(s) {
   const out = [];
-  const add = (sev, tab, text) => out.push({ sev, tab, text });
+  const add = (sev, tab, text, highlight = null) => out.push({ sev, tab, text, highlight });
+
   const acc = s.limits?.accounts || [];
-  for (const a of acc.filter((x) => x.limitReached)) add('bad', 'ai', `${a.label} at limit · ${cappedReset(a)}`);
-  const errs = acc.filter(isErr);
-  if (errs.length === 1) add('warn', 'ai', `${errs[0].label} ${errLabel(errs[0])}`);
-  else if (errs.length) {
-    const same = errs.every((a) => errLabel(a) === errLabel(errs[0]));
-    const plural = { 'needs sign-in': 'need sign-in', error: 'erroring', unavailable: 'unavailable' };
-    add('warn', 'ai', `${errs.length} AI accounts ${same ? plural[errLabel(errs[0])] : 'need attention'}`);
-  }
-  const hot = acc.filter((a) => !a.limitReached && !isErr(a) && Math.max(a.sessionUsedPct ?? 0, a.weeklyUsedPct ?? 0) >= 90);
-  if (hot.length === 1) add('warn', 'ai', `${hot[0].label} above 90%`);
-  else if (hot.length) add('warn', 'ai', `${hot.length} AI accounts above 90%`);
-  for (const a of s.runners?.alerts || []) add(a.severity === 'error' ? 'bad' : 'warn', 'machine', a.message);
+  const capped = acc.filter((x) => x.limitReached);
+  if (capped.length === 1) add('bad', 'ai', `${capped[0].label} capped · ${cappedReset(capped[0])}`, 'limits-grid');
+  else if (capped.length > 1) add('bad', 'ai', `${capped.length} AI accounts capped`, 'limits-grid');
+
+  const errs = acc.filter(isLimitErr);
+  if (errs.length === 1) add('warn', 'ai', `${errs[0].label}: ${limitErrLabel(errs[0])}`, 'limits-grid');
+  else if (errs.length > 1) add('warn', 'ai', `${errs.length} AI accounts need auth`, 'limits-grid');
+
+  const hot = acc.filter((a) => !a.limitReached && !isLimitErr(a) && accountMaxUsed(a) >= 90);
+  if (hot.length === 1) add('warn', 'ai', `${hot[0].label} ≥90%`, 'limits-grid');
+  else if (hot.length > 1) add('warn', 'ai', `${hot.length} AI accounts ≥90%`, 'limits-grid');
+
   const down = (s.runners?.runners || []).filter((r) => !r.service.active);
-  if (down.length) add('bad', 'machine', `${down.length} runner${down.length > 1 ? 's' : ''} down`);
-  if (!s.t3.service.active) add('bad', 'agents', 'T3 Code is not running');
+  if (down.length) add('bad', 'machine', `${down.length} runner${down.length > 1 ? 's' : ''} down`, 'runners-grid');
+  for (const a of (s.runners?.alerts || []).slice(0, 2)) {
+    if (!down.length || !/down|inactive/i.test(a.message)) {
+      add(a.severity === 'error' ? 'bad' : 'warn', 'machine', a.message, 'runners-grid');
+    }
+  }
+
+  if (!s.t3.service.active) add('bad', 'agents', 'T3 Code stopped', 'agents');
   const stuck = s.t3.health?.stuck || [];
-  if (stuck.length) add('warn', 'agents', `${stuck.length} agent${stuck.length > 1 ? 's' : ''} look stuck`);
+  if (stuck.length) add('warn', 'agents', `${stuck.length} stuck agent${stuck.length > 1 ? 's' : ''}`, 'agents');
   const sick = s.t3.agents.filter((a) => a.health?.issues?.length);
-  if (sick.length) add('warn', 'agents', `${sick.length} agent${sick.length > 1 ? 's' : ''} using a lot of CPU or memory`);
+  if (sick.length) add('warn', 'agents', `${sick.length} runaway agent${sick.length > 1 ? 's' : ''}`, 'agents');
+
+  if (s.docker?.problems?.length) add('bad', 'storage', `${s.docker.problems.length} unhealthy container`, 'docker-containers');
+
   for (const f of s.storage.filesystems.filter((x) => x.filesystem.startsWith('/dev/') && x.usedPct >= 85)) {
-    add(f.usedPct >= 95 ? 'bad' : 'warn', 'storage', `${f.mount} ${f.usedPct.toFixed(0)}% full`);
+    add(f.usedPct >= 95 ? 'bad' : 'warn', 'storage', `${f.mount} ${f.usedPct.toFixed(0)}% full`, 'fs-list');
   }
   const drives = s.storage.smart?.drives || [];
-  if (drives.some((d) => d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0)) add('bad', 'storage', 'A drive reports health problems');
-  if (s.system.memory.usedPct >= 90) add('warn', 'overview', `Memory ${s.system.memory.usedPct.toFixed(0)}% used`);
+  if (drives.some((d) => d.passed === false || d.criticalWarning > 0 || d.errorsIncreased > 0)) {
+    add('bad', 'storage', 'Drive SMART alert', 'smart');
+  }
+  if (s.system.memory.usedPct >= 90) add('warn', 'overview', `RAM ${s.system.memory.usedPct.toFixed(0)}%`, 'm-mem');
+
   return out.sort((a, b) => (a.sev === b.sev ? 0 : a.sev === 'bad' ? -1 : 1));
 }
 
-let lastAttentionKey = '';
-function renderAttention(s) {
+function renderNavAndAttention(s) {
   const items = attentionItems(s);
-  const key = `${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
-  if (key === lastAttentionKey) return;
-  lastAttentionKey = key;
-  $('attention').innerHTML = items.length
-    ? items.map((i) => `<a class="att ${i.sev}" href="#${i.tab}" data-goto="${i.tab}"><i></i>${esc(i.text)}</a>`).join('')
-    : '<span class="att ok"><i></i>All clear: nothing needs you right now</span>';
-  // Status dot on each sidebar tab: the worst item that points at it.
-  const worst = {};
-  for (const i of items) if (worst[i.tab] !== 'bad') worst[i.tab] = i.sev;
-  if (items.length) worst.overview = items[0].sev;
-  for (const t of document.querySelectorAll('.tab')) t.dataset.sev = worst[t.dataset.tab] || '';
-}
+  const attKey = `${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
+  if (attKey !== lastAttentionKey) {
+    lastAttentionKey = attKey;
+    $('attention').innerHTML = items.length
+      ? items.map((i) => `<a class="att ${i.sev}" href="#${i.tab}" data-goto="${i.tab}"${i.highlight ? ` data-highlight="${i.highlight}"` : ''}><i></i>${esc(i.text)}</a>`).join('')
+      : '<span class="att ok"><i></i>Healthy</span>';
 
-function renderChips(s) {
-  const l = s.limits;
-  const r = s.runners;
-  const badRunner = Boolean(r?.alerts?.some((a) => a.severity === 'error'));
-  const key = `${l?.limitedCount ?? 'x'}|${r?.summary?.busy ?? 'x'}/${r?.summary?.total ?? 'x'}:${badRunner}:${r?.alerts?.length ?? 0}|${s.t3.service.active}:${s.t3.agents.length}|${s.docker?.available}:${s.docker?.running}`;
-  if (key === lastChipsKey) return;
-  lastChipsKey = key;
-
-  const chip = (cls, label, val, to) => `<a class="chip ${cls}" href="#${to}" data-goto="${to}"><i></i>${label} <b>${val}</b></a>`;
-  const out = [];
-  if (l?.accounts) out.push(chip(l.limitedCount ? 'warn' : 'ok', 'AI', l.limitedCount ? `${l.limitedCount} capped` : 'ok', 'ai'));
-  if (r?.summary?.total) {
-    out.push(chip(badRunner ? 'bad' : r.alerts.length ? 'warn' : 'ok', 'Runners', `${r.summary.busy}/${r.summary.total} busy`, 'machine'));
+    const worst = {};
+    for (const i of items) if (worst[i.tab] !== 'bad') worst[i.tab] = i.sev;
+    if (items.length) worst.overview = items[0].sev;
+    for (const t of document.querySelectorAll('.tab, .mtab')) {
+      t.dataset.sev = worst[t.dataset.tab] || '';
+    }
   }
-  out.push(chip(s.t3.service.active ? 'ok' : 'bad', 'T3 Code', `${s.t3.agents.length} agents`, 'agents'));
-  if (s.docker?.available) out.push(chip(s.docker.running ? 'ok' : '', 'Docker', `${s.docker.running} up`, 'storage'));
-  $('status-chips').innerHTML = out.join('');
+
+  // Concise unified badges directly on rail tabs (zero duplicate status chips!)
+  const acc = s.limits?.accounts || [];
+  const tracked = acc.filter((a) => a.status !== 'untracked');
+  const capped = tracked.filter((a) => a.limitReached).length;
+  const errs = tracked.filter(isLimitErr).length;
+  const ready = tracked.filter((a) => !a.limitReached && !isLimitErr(a) && accountHeadroom(a) > 10).length;
+  const aiMeta = capped ? { t: `${capped} cap`, c: 'bad' } : errs ? { t: `${errs} err`, c: 'warn' } : tracked.length ? { t: `${ready}/${tracked.length}`, c: '' } : { t: '', c: '' };
+
+  const agMeta = !s.t3.service.active ? { t: 'off', c: 'bad' } : { t: String(s.t3.agents.length), c: s.t3.agents.length ? 'ok' : '' };
+
+  const r = s.runners;
+  const down = (r?.runners || []).filter((x) => !x.service.active).length;
+  const mMeta = down ? { t: `${down} down`, c: 'bad' } : r?.summary?.total ? { t: `${r.summary.busy}/${r.summary.total}`, c: r.summary.busy ? 'ok' : '' } : { t: '', c: '' };
+
+  const root = s.storage?.filesystems?.find((f) => f.mount === '/');
+  const stMeta = root ? { t: `${root.usedPct.toFixed(0)}%`, c: root.usedPct >= 95 ? 'bad' : root.usedPct >= 85 ? 'warn' : '' } : { t: '', c: '' };
+
+  const navKey = `${aiMeta.t}:${aiMeta.c}|${agMeta.t}:${agMeta.c}|${mMeta.t}:${mMeta.c}|${stMeta.t}:${stMeta.c}`;
+  if (navKey !== lastNavMetaKey) {
+    lastNavMetaKey = navKey;
+    const setMeta = (tab, { t, c }) => {
+      const el = document.querySelector(`[data-meta="${tab}"]`);
+      if (!el) return;
+      el.textContent = t;
+      el.className = `nav-meta num ${c}`;
+    };
+    setMeta('ai', aiMeta);
+    setMeta('agents', agMeta);
+    setMeta('machine', mMeta);
+    setMeta('storage', stMeta);
+  }
 }
+
+/* ---------- Contextual Inspector Drawer ---------- */
+
+export function openInspector(title, html) {
+  const dlg = $('inspector-sheet');
+  if (!dlg) return;
+  $('inspector-title').textContent = title;
+  $('inspector-body').innerHTML = html;
+  if (!dlg.open) dlg.showModal();
+}
+
+export function inspectHost() {
+  if (!snap) return;
+  const { host, cpu, memory } = snap.system;
+  const gpu = snap.hardware?.gpu;
+  const ips = host.ips.map((i) => `${i.iface}: ${i.address}`).join('\n') || '127.0.0.1';
+  openInspector(host.hostname, `
+    <div class="kv-grid">
+      <div class="kv"><span>Uptime</span><b class="num">${fmtUptime(host.uptimeSec)}</b></div>
+      <div class="kv"><span>OS / Arch</span><b>${esc(host.platform)} (${esc(host.arch)})</b></div>
+      <div class="kv"><span>CPU</span><b>${esc(cpu.model)}</b></div>
+      <div class="kv"><span>Threads / Load</span><b class="num">${cpu.cores} · ${cpu.loadAvg.join(', ')}</b></div>
+      <div class="kv"><span>Memory</span><b class="num">${fmtBytes(memory.total)}</b></div>
+      <div class="kv"><span>GPU</span><b>${gpu?.available ? `${esc(gpu.name)} (${esc(gpu.driver)})` : 'None'}</b></div>
+    </div>
+    <div class="cust-section"><h3>Network addresses</h3><pre class="code-box" style="margin:0">${esc(ips)}</pre></div>
+  `);
+}
+
+function inspectAgent(idx) {
+  const a = snap?.t3?.agents?.[idx];
+  if (!a) return;
+  const issues = a.health?.issues || [];
+  const canStop = actionsEnabled();
+  openInspector(shortWorkspace(a.workspace) || a.provider, `
+    <div class="kv-grid">
+      <div class="kv"><span>Provider / Account</span><b>${esc(a.account || a.provider)}</b></div>
+      <div class="kv"><span>Model</span><b>${esc(a.model || 'default')}</b></div>
+      <div class="kv"><span>PID</span><b class="mono">${a.pid}</b></div>
+      <div class="kv"><span>Process CPU / RAM</span><b class="num">${a.cpuPct.toFixed(1)}% · ${fmtBytes(a.rssBytes)}</b></div>
+      ${a.tree ? `<div class="kv"><span>Tree Processes</span><b class="num">${a.tree.procs}</b></div>
+      <div class="kv"><span>Tree CPU / RAM</span><b class="num">${a.tree.cpuPct}% · ${fmtBytes(a.tree.rssBytes)}</b></div>` : ''}
+    </div>
+    <div class="cust-section"><h3>Workspace</h3><div class="code-box">${esc(a.workspace || '—')}</div></div>
+    ${issues.length ? `<div class="banner bad">${issues.map((i) => esc(i.detail)).join('<br>')}</div>` : ''}
+    ${canStop ? `<div class="btns"><button type="button" class="btn danger sm" id="insp-stop-agent">Stop process</button></div>` : ''}
+  `);
+  $('insp-stop-agent')?.addEventListener('click', async () => {
+    if (await stopProcess(a.pid, a.provider)) $('inspector-sheet')?.close();
+  });
+}
+
+function inspectRunner(name) {
+  const r = snap?.runners?.runners?.find((x) => x.name === name);
+  if (!r) return;
+  const st = runnerState(r);
+  const canAct = actionsEnabled() && r.service?.unit;
+  openInspector(r.name, `
+    <div class="kv-grid">
+      <div class="kv"><span>Status</span><b><span class="tag ${st === 'down' ? 'bad' : st === 'busy' ? 'accent' : 'ok'}">${st}</span></b></div>
+      <div class="kv"><span>Scope</span><b>${esc(r.repo || r.scopeKind || '—')}</b></div>
+      <div class="kv"><span>_work size</span><b class="num">${fmtBytes(r.workBytes)}</b></div>
+      <div class="kv"><span>Restarts</span><b class="num">${r.service.nRestarts}</b></div>
+      <div class="kv"><span>Service</span><b class="mono small">${esc(r.service.unit || r.service.state)}</b></div>
+      <div class="kv"><span>Recent failures</span><b class="num">${r.recentFailures || 0}</b></div>
+    </div>
+    ${r.currentJob ? `<div class="cust-section"><h3>Current job</h3><div class="code-box">${esc(r.currentJob)}</div></div>` : ''}
+    ${r.lastJob ? `<div class="cust-section"><h3>Last job</h3><div class="code-box">${esc(r.lastJob.name)} (${esc(r.lastJob.result || '?')} · ${ago(r.lastJob.finishedAt)})</div></div>` : ''}
+    ${r.lastJournalError ? `<div class="cust-section"><h3>Last error</h3><div class="banner bad">${esc(r.lastJournalError)}</div></div>` : ''}
+    ${canAct ? '<div class="btns"><button type="button" class="btn danger sm" id="insp-restart-runner">Restart runner</button></div>' : ''}
+  `);
+  $('insp-restart-runner')?.addEventListener('click', async () => {
+    if (await restartRunner(r.service.unit, r.name)) $('inspector-sheet')?.close();
+  });
+}
+
+export function inspectAccount(id) {
+  const a = snap?.limits?.accounts?.find((x) => x.id === id);
+  if (!a) return;
+  const prefs = getPrefs();
+  const pinned = prefs.pinnedAccounts.includes(id);
+  const hidden = prefs.hiddenAccounts.includes(id);
+  const fMap = limitForecastMap();
+  const sFc = fMap.get(`${a.id}:session`);
+  const wFc = fMap.get(`${a.id}:weekly`);
+  openInspector(a.label, `
+    <div class="kv-grid">
+      <div class="kv"><span>Provider</span><b>${esc(a.provider)}</b></div>
+      <div class="kv"><span>Plan / Status</span><b>${esc(a.plan || a.status)}</b></div>
+      <div class="kv"><span>${esc(a.sessionLabel || '5-hour')}</span><b class="num">${Number.isFinite(a.sessionUsedPct) ? `${Math.round(a.sessionUsedPct)}% used (${Math.round(100 - a.sessionUsedPct)}% left)` : '—'}</b></div>
+      <div class="kv"><span>Session reset</span><b>${esc(resetIn(a.sessionResetsAt) || '—')}${sFc ? ` · cap ~${fmtEta(sFc.etaMs)}` : ''}</b></div>
+      <div class="kv"><span>${esc(a.weeklyLabel || 'Weekly')}</span><b class="num">${Number.isFinite(a.weeklyUsedPct) ? `${Math.round(a.weeklyUsedPct)}% used (${Math.round(100 - a.weeklyUsedPct)}% left)` : '—'}</b></div>
+      <div class="kv"><span>Weekly reset</span><b>${esc(resetIn(a.weeklyResetsAt) || '—')}${wFc ? ` · cap ~${fmtEta(wFc.etaMs)}` : ''}</b></div>
+    </div>
+    ${a.note ? `<div class="banner warn">${esc(a.note)}</div>` : ''}
+    <div class="btns">
+      <button type="button" class="btn ghost sm" id="insp-pin-acct">${pinned ? '★ Unpin from Overview' : '☆ Pin to Overview'}</button>
+      <button type="button" class="btn ghost sm" id="insp-hide-acct">${hidden ? 'Show on Overview' : 'Hide from Overview'}</button>
+    </div>
+  `);
+  $('insp-pin-acct')?.addEventListener('click', () => { togglePinAccount(id); inspectAccount(id); });
+  $('insp-hide-acct')?.addEventListener('click', () => { toggleHideAccount(id); inspectAccount(id); });
+}
+
+/* ---------- Core Render Loop ---------- */
 
 function renderNow() {
   rafPending = false;
-  if (!snap) return;
+  if (!snap || paused) return;
   const s = snap;
   const h = s.system.host;
-  const hostSub = `${h.hostname} · up ${fmtUptime(h.uptimeSec)}`;
-  if (hostSub !== lastHostSub) {
-    lastHostSub = hostSub;
-    $('host-sub').textContent = hostSub;
-    $('host-sub').title = h.ips.map((i) => i.address).join(', ') || 'localhost';
+  const hostKey = `${h.hostname}|${Math.floor(h.uptimeSec / 60)}`;
+  if (hostKey !== lastHostKey) {
+    lastHostKey = hostKey;
+    setText($('host-name'), h.hostname);
+    setText($('host-sub'), `up ${fmtUptime(h.uptimeSec)}`);
   }
 
-  // Refresh relative timestamps ("resets in 2h", "4m ago") once every 30s without rebuilding every 2s
   const timeBucket = Math.floor(Date.now() / 30_000);
   const timeTick = timeBucket !== lastTimeBucket;
   lastTimeBucket = timeBucket;
 
-  renderChips(s);
-  renderAttention(s);
+  renderNavAndAttention(s);
   renderHero(s);
+  renderSensors(s);
   renderLimits(s.limits, timeTick);
   renderRunners(s.runners, timeTick);
   renderT3(s.t3);
@@ -594,9 +1104,14 @@ function renderNow() {
 }
 
 function scheduleRender() {
-  if (rafPending) return;
+  if (rafPending || paused) return;
   rafPending = true;
   requestAnimationFrame(renderNow);
+}
+
+function forceRenderAll() {
+  for (const k of Object.keys(renderedRevs)) renderedRevs[k] = -2;
+  if (snap) renderNow();
 }
 
 function applyFullState(snapshot, hist, nextRevs) {
@@ -617,7 +1132,6 @@ function applyDeltaTick(d) {
     if (history.length > 90) history.shift();
   }
   if (d.snapshot) {
-    // Backwards-compatible full tick fallback
     applyFullState(d.snapshot, null, d.revs);
     return;
   }
@@ -645,56 +1159,212 @@ function applyDeltaTick(d) {
   scheduleRender();
 }
 
-/* ---------- actions ---------- */
+/* ---------- Interactive Actions & Controls ---------- */
 
-for (const [id, mode] of [['tab-cpu', 'cpu'], ['tab-mem', 'mem']]) {
-  $(id).addEventListener('click', () => {
-    procMode = mode;
-    $('tab-cpu').classList.toggle('active', mode === 'cpu');
-    $('tab-mem').classList.toggle('active', mode === 'mem');
-    renderProcs(true);
-  });
-}
-
-async function cleanup(dry) {
-  const banner = $('cleanup-banner');
-  const btns = [$('btn-dry-cleanup'), $('btn-run-cleanup')];
-  btns.forEach((b) => (b.disabled = true));
-  banner.className = 'banner';
-  banner.textContent = dry ? 'Checking what can be cleaned…' : 'Cleaning…';
-  try {
-    const res = await fetch(`/api/storage/cleanup${dry ? '?dry=1' : ''}`, { method: 'POST' });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Cleanup failed');
-    const r = data.result;
-    banner.textContent = r.dryRun ? `Would free ${r.freedMB} MB from ${r.actionCount} items.` : `Freed ${r.freedMB} MB from ${r.actionCount} items.`;
-  } catch (err) {
-    banner.className = 'banner bad';
-    banner.textContent = err.message;
-  } finally {
-    btns.forEach((b) => (b.disabled = false));
-  }
-}
-$('btn-dry-cleanup').addEventListener('click', () => cleanup(true));
-$('btn-run-cleanup').addEventListener('click', () => cleanup(false));
-$('btn-refresh-storage').addEventListener('click', async (e) => {
-  e.target.disabled = true;
-  try { await fetch('/api/storage/refresh', { method: 'POST' }); } finally { e.target.disabled = false; }
-});
-$('btn-refresh-limits').addEventListener('click', async (e) => {
-  const b = e.target;
-  b.disabled = true;
+export async function refreshLimitsAction() {
+  const b = $('btn-refresh-limits');
+  if (b) b.disabled = true;
   try {
     const data = await (await fetch('/api/limits/refresh', { method: 'POST' })).json();
     if (data.ok && data.limits) {
       if (snap) snap.limits = data.limits;
       revs.limits += 1;
       renderLimits(data.limits, true);
+      toast('AI limits refreshed');
     }
-  } finally { b.disabled = false; }
+  } catch {
+    toast('Refresh failed', true);
+  } finally {
+    if (b) b.disabled = false;
+  }
+}
+
+export async function rescanStorageAction() {
+  const b = $('btn-refresh-storage');
+  if (b) b.disabled = true;
+  try {
+    await fetch('/api/storage/refresh', { method: 'POST' });
+    toast('Storage rescan started');
+  } catch {
+    toast('Rescan failed', true);
+  } finally {
+    if (b) b.disabled = false;
+  }
+}
+
+export async function runCleanupAction(dry) {
+  if (!dry) {
+    const ok = await confirmDialog({
+      title: 'Run storage hygiene?',
+      body: 'Removes stale caches, temp directories, and idle runner checkouts. Busy runners and Docker volumes are untouched.',
+      okLabel: 'Clean now',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  const banner = $('cleanup-banner');
+  const btns = [$('btn-dry-cleanup'), $('btn-run-cleanup')].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
+  if (banner) {
+    banner.className = 'banner';
+    banner.textContent = dry ? 'Previewing reclaimable space…' : 'Cleaning…';
+  }
+  try {
+    const data = actionsEnabled()
+      ? await invokeAction('run-cleanup', dry ? { dry: true } : {})
+      : await (await fetch(`/api/storage/cleanup${dry ? '?dry=1' : ''}`, { method: 'POST' })).json();
+    if (!data.ok) throw new Error(data.error || 'Cleanup failed');
+    const r = data.result;
+    const msg = r.dryRun
+      ? `Reclaimable: ${r.freedMB} MB (${r.actionCount} items)`
+      : `Freed ${r.freedMB} MB (${r.actionCount} items)`;
+    if (banner) {
+      banner.className = 'banner ok';
+      banner.textContent = msg;
+    }
+    toast(msg);
+  } catch (err) {
+    if (banner) {
+      banner.className = 'banner bad';
+      banner.textContent = err.message;
+    }
+    toast(err.message, true);
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+// Button listeners
+$('btn-live')?.addEventListener('click', togglePause);
+$('btn-top-live')?.addEventListener('click', togglePause);
+$('btn-host-info')?.addEventListener('click', inspectHost);
+$('btn-mobile-host')?.addEventListener('click', inspectHost);
+$('btn-inspector-close')?.addEventListener('click', () => $('inspector-sheet')?.close());
+$('inspector-sheet')?.addEventListener('click', (e) => { if (e.target === $('inspector-sheet')) $('inspector-sheet').close(); });
+
+$('btn-refresh-limits')?.addEventListener('click', refreshLimitsAction);
+$('btn-refresh-storage')?.addEventListener('click', rescanStorageAction);
+$('btn-dry-cleanup')?.addEventListener('click', () => runCleanupAction(true));
+$('btn-run-cleanup')?.addEventListener('click', () => runCleanupAction(false));
+
+// Left / Used segmented mode (synced between Overview & AI views)
+document.addEventListener('click', (e) => {
+  const modeBtn = e.target.closest?.('[data-limits-mode] button[data-mode]');
+  if (modeBtn) {
+    setPref('limitsMode', modeBtn.dataset.mode);
+    return;
+  }
+  const pinBtn = e.target.closest?.('[data-pin-acct]');
+  if (pinBtn) {
+    e.stopPropagation();
+    togglePinAccount(pinBtn.dataset.pinAcct);
+    return;
+  }
+  const acctEl = e.target.closest?.('[data-acct]');
+  if (acctEl) {
+    inspectAccount(acctEl.dataset.acct);
+    return;
+  }
+  const agEl = e.target.closest?.('[data-agent-idx]');
+  if (agEl) {
+    inspectAgent(Number(agEl.dataset.agentIdx));
+    return;
+  }
+  const restartBtn = e.target.closest?.('[data-restart-unit]');
+  if (restartBtn) {
+    e.stopPropagation();
+    restartRunner(restartBtn.dataset.restartUnit, restartBtn.dataset.restartName);
+    return;
+  }
+  const runnerEl = e.target.closest?.('[data-runner]');
+  if (runnerEl) {
+    inspectRunner(runnerEl.dataset.runner);
+    return;
+  }
+  const stopBtn = e.target.closest?.('[data-stop-pid]');
+  if (stopBtn) {
+    e.stopPropagation();
+    stopProcess(Number(stopBtn.dataset.stopPid), stopBtn.dataset.stopComm);
+    return;
+  }
+  const procEl = e.target.closest?.('.proc[data-proc-pid]');
+  if (procEl && !e.target.closest('button')) {
+    const pid = Number(procEl.dataset.procPid);
+    expandedProcPid = expandedProcPid === pid ? null : pid;
+    renderProcs(true);
+  }
 });
 
-/* ---------- data ---------- */
+// Filters
+$('ov-limits-filter')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-f]');
+  if (!b) return;
+  ovLimitsFilter = b.dataset.f;
+  for (const el of document.querySelectorAll('#ov-limits-filter button')) el.classList.toggle('active', el === b);
+  if (snap?.limits) renderLimits(snap.limits, true);
+});
+
+$('ai-search')?.addEventListener('input', (e) => {
+  aiQuery = e.target.value;
+  if (snap?.limits) renderLimits(snap.limits, true);
+});
+
+$('ai-providers')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-prov]');
+  if (!b) return;
+  aiProvider = b.dataset.prov;
+  if (snap?.limits) renderLimits(snap.limits, true);
+});
+
+$('ai-sort')?.addEventListener('change', (e) => {
+  aiSort = e.target.value;
+  if (snap?.limits) renderLimits(snap.limits, true);
+});
+
+$('runners-filter')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-f]');
+  if (!b) return;
+  runnersFilter = b.dataset.f;
+  for (const el of document.querySelectorAll('#runners-filter button')) el.classList.toggle('active', el === b);
+  if (snap?.runners) renderRunners(snap.runners, true);
+});
+
+for (const [id, mode] of [['tab-cpu', 'cpu'], ['tab-mem', 'mem']]) {
+  $(id)?.addEventListener('click', () => {
+    procMode = mode;
+    $('tab-cpu')?.classList.toggle('active', mode === 'cpu');
+    $('tab-mem')?.classList.toggle('active', mode === 'mem');
+    renderProcs(true);
+  });
+}
+
+$('proc-search')?.addEventListener('input', (e) => {
+  procQuery = e.target.value;
+  renderProcs(true);
+});
+
+$('dir-filter')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-dcat]');
+  if (!b) return;
+  dirCategory = b.dataset.dcat;
+  if (snap) renderStorage(snap.storage, snap.docker, true);
+});
+
+// React to preferences, tab switches, forecasts, and actions availability
+subscribePrefs((_, key) => {
+  if (key === 'widgets' || key === 'reset') applyOverviewLayout();
+  forceRenderAll();
+});
+
+window.addEventListener('apm:tab', () => forceRenderAll());
+window.addEventListener('apm:forecasts', () => {
+  if (!snap) return;
+  renderLimits(snap.limits, true);
+  renderStorage(snap.storage, snap.docker, true);
+});
+onActionsReady(() => forceRenderAll());
+
+/* ---------- SSE Connection & Reconnection ---------- */
 
 async function fetchOnce() {
   try {
@@ -708,20 +1378,18 @@ async function fetchOnce() {
 let stream = null;
 let initFallbackTimer = null;
 
-// An expired Cloudflare Access session answers with a redirect to its login.
 async function checkSignIn() {
   try {
     const res = await fetch('/api/health', { cache: 'no-store', redirect: 'manual' });
-    $('btn-reauth').classList.toggle('hidden', res.type !== 'opaqueredirect');
+    $('btn-reauth')?.classList.toggle('hidden', res.type !== 'opaqueredirect');
   } catch {}
 }
-$('btn-reauth').addEventListener('click', () => location.reload());
+$('btn-reauth')?.addEventListener('click', () => location.reload());
 
 function connect() {
   stream?.close();
   if (initFallbackTimer) clearTimeout(initFallbackTimer);
 
-  // SSE delivers `init` immediately — only fall back to /api/stats if init is delayed
   let gotInit = false;
   initFallbackTimer = setTimeout(() => {
     if (!gotInit && !snap) fetchOnce();
@@ -729,9 +1397,9 @@ function connect() {
 
   const es = (stream = new EventSource('/api/stream'));
   es.addEventListener('open', () => {
-    $('live').classList.remove('off');
-    setText($('live-text'), 'Live');
-    $('btn-reauth').classList.add('hidden');
+    streamStatus = 'live';
+    updateLiveIndicator();
+    $('btn-reauth')?.classList.add('hidden');
   });
   es.addEventListener('init', (ev) => {
     gotInit = true;
@@ -748,15 +1416,16 @@ function connect() {
     } catch {}
   });
   es.addEventListener('error', () => {
-    $('live').classList.add('off');
-    setText($('live-text'), 'Reconnecting');
+    streamStatus = 'off';
+    updateLiveIndicator();
     checkSignIn();
   });
 }
 
+applyOverviewLayout();
+updateLiveIndicator();
 connect();
 
-// iOS suspends background apps and their streams; start again on return.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(initFallbackTimer);

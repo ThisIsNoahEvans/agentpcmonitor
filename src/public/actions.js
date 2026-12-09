@@ -1,18 +1,65 @@
-// Opt-in machine actions UI. Does nothing unless the server reports actions enabled.
-const $ = (id) => document.getElementById(id);
-let state = null;
+// Opt-in machine actions + styled confirmation modal + ephemeral toasts.
+// Zero MutationObservers — integrated directly into row actions and view toolbars.
 
-async function loadState() {
-  try {
-    const res = await fetch('/api/actions', { cache: 'no-store' });
-    state = await res.json();
-  } catch {
-    state = null;
-  }
-  return state?.enabled ? state : null;
+let state = null;
+const readyListeners = new Set();
+
+export function toast(msg, bad = false) {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = `toast${bad ? ' bad' : ''}`;
+  el.textContent = msg;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 200ms ease';
+    setTimeout(() => el.remove(), 220);
+  }, bad ? 4500 : 2600);
 }
 
-async function act(type, body) {
+export function confirmDialog({ title, body, okLabel = 'Confirm', danger = true }) {
+  return new Promise((resolve) => {
+    const dlg = document.getElementById('confirm-dialog');
+    if (!dlg) return resolve(false);
+    document.getElementById('confirm-title').textContent = title;
+    document.getElementById('confirm-body').textContent = body;
+    const okBtn = document.getElementById('confirm-ok');
+    const cancelBtn = document.getElementById('confirm-cancel');
+    okBtn.textContent = okLabel;
+    okBtn.className = `btn ${danger ? 'danger' : 'primary'}`;
+
+    const finish = (val) => {
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      dlg.removeEventListener('cancel', onCancel);
+      dlg.removeEventListener('click', onBackdrop);
+      if (dlg.open) dlg.close();
+      resolve(val);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (e) => { if (e.target === dlg) finish(false); };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    dlg.addEventListener('cancel', onCancel);
+    dlg.addEventListener('click', onBackdrop);
+    dlg.showModal();
+  });
+}
+
+export function actionsEnabled() {
+  return Boolean(state?.enabled);
+}
+
+export function onActionsReady(fn) {
+  readyListeners.add(fn);
+  if (state?.enabled) fn(state);
+}
+
+export async function invokeAction(type, body = {}) {
+  if (!state?.enabled) throw new Error('Actions are disabled');
   const res = await fetch(`/api/actions/${type}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-APM-Action-Token': state.token },
@@ -23,86 +70,83 @@ async function act(type, body) {
   return data;
 }
 
-function say(msg, bad = false) {
-  const el = $('actions-status');
-  el.className = `banner${bad ? ' bad' : ''}`;
-  el.textContent = msg;
-}
-
-async function run(label, fn) {
+export async function stopProcess(pid, comm) {
+  const ok = await confirmDialog({
+    title: `Stop ${comm}?`,
+    body: `PID ${pid}. Sends SIGTERM, then SIGKILL if unresponsive.`,
+    okLabel: 'Stop process',
+    danger: true,
+  });
+  if (!ok) return false;
   try {
-    say(`${label}…`);
-    say(await fn());
+    const res = await invokeAction('kill-process', { pid, comm });
+    toast(`${comm}: ${res.outcome}`);
+    return true;
   } catch (err) {
-    say(err.message, true);
+    toast(err.message, true);
+    return false;
   }
 }
 
-async function runnerOptions() {
+export async function restartRunner(unit, name) {
+  const ok = await confirmDialog({
+    title: `Restart ${name || unit}?`,
+    body: 'Any running job on this runner will be interrupted.',
+    okLabel: 'Restart',
+    danger: true,
+  });
+  if (!ok) return false;
   try {
-    const r = await (await fetch('/api/runners')).json();
-    $('actions-runner').innerHTML = (r.runners || []).map((x) => x.service?.unit).filter(Boolean).map((u) => `<option>${u.replace(/[<>&"]/g, '')}</option>`).join('');
-  } catch {}
+    const res = await invokeAction('restart-runner', { unit });
+    toast(`${name || unit}: ${res.outcome}`);
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  }
 }
 
-function buildPanel() {
-  const card = document.createElement('article');
-  card.className = 'card';
-  card.innerHTML = `<div class="card-head"><h2>Actions</h2><span class="muted">enabled · audit logged</span></div>
-    <div id="actions-status" class="banner hidden"></div>
-    <div class="btns wrap">
-      <select id="actions-runner"></select>
-      <button class="btn ghost" id="act-runner">Restart runner</button>
-      <button class="btn ghost" id="act-cleanup-dry">Cleanup preview</button>
-      <button class="btn ghost" id="act-cleanup">Run cleanup</button>
-      <button class="btn ghost" id="act-prune">Prune Docker build cache</button>
-    </div>`;
-  (document.getElementById('storage-side') || document.querySelector('main')).appendChild(card);
-  $('act-cleanup-dry').onclick = () => run('Previewing', async () => {
-    const d = await act('run-cleanup', { dry: true });
-    return `Would free ${d.result.freedMB} MB from ${d.result.actionCount} items.`;
+export async function pruneDockerCache() {
+  const ok = await confirmDialog({
+    title: 'Prune Docker build cache?',
+    body: 'Removes unused Docker builder cache layers.',
+    okLabel: 'Prune cache',
+    danger: true,
   });
-  $('act-cleanup').onclick = () => {
-    if (!confirm('Run storage cleanup now? (needs a recent preview)')) return;
-    run('Cleaning', async () => `Freed ${(await act('run-cleanup', {})).result.freedMB} MB.`);
-  };
-  $('act-prune').onclick = () => {
-    if (!confirm('Prune Docker builder cache?')) return;
-    run('Pruning', async () => (await act('prune-docker-cache', {})).output || 'Pruned.');
-  };
-  $('act-runner').onclick = () => {
-    const unit = $('actions-runner').value;
-    if (!unit || !confirm(`Restart ${unit}? A running job will be interrupted.`)) return;
-    run('Restarting', async () => (await act('restart-runner', { unit })).outcome);
-  };
-  runnerOptions();
+  if (!ok) return false;
+  try {
+    const res = await invokeAction('prune-docker-cache', {});
+    toast(res.output || 'Docker build cache pruned');
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  }
 }
 
-function decorateProcs() {
-  const box = $('procs');
-  const obs = new MutationObserver(() => {
-    obs.disconnect();
-    for (const row of box.querySelectorAll('.proc:not([data-act])')) {
-      row.dataset.act = '1';
-      const pn = row.querySelector('.pn');
-      const pid = Number(pn?.querySelector('span')?.textContent);
-      const comm = pn?.firstChild?.textContent;
-      if (!pid || !comm) continue;
-      const b = document.createElement('button');
-      b.className = 'btn ghost';
-      b.textContent = 'Stop';
-      b.onclick = () => {
-        if (!confirm(`Stop ${comm} (PID ${pid})? Sends SIGTERM, then SIGKILL if it ignores it.`)) return;
-        run('Stopping', async () => `${comm}: ${(await act('kill-process', { pid, comm })).outcome}`);
-      };
-      pn.appendChild(b);
+async function init() {
+  try {
+    const res = await fetch('/api/actions', { cache: 'no-store' });
+    const data = await res.json();
+    state = data?.enabled ? data : null;
+  } catch {
+    state = null;
+  }
+  const pruneBtn = document.getElementById('btn-docker-prune');
+  if (pruneBtn) {
+    pruneBtn.classList.toggle('hidden', !actionsEnabled());
+    if (actionsEnabled()) {
+      pruneBtn.addEventListener('click', async () => {
+        pruneBtn.disabled = true;
+        try { await pruneDockerCache(); } finally { pruneBtn.disabled = false; }
+      });
     }
-    obs.observe(box, { childList: true });
-  });
-  obs.observe(box, { childList: true });
+  }
+  if (state?.enabled) {
+    for (const fn of readyListeners) {
+      try { fn(state); } catch {}
+    }
+  }
 }
 
-if (await loadState()) {
-  buildPanel();
-  decorateProcs();
-}
+init();

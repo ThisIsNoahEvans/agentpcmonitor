@@ -1,7 +1,7 @@
-// Alerts sheet: history, push subscription and per-device categories.
+// Tabbed Alerts drawer (Activity | Settings), Web Push subscriptions, snooze, quiet hours, thresholds.
+import { esc, fmtDateTime } from './fmt.js';
+
 const $ = (id) => document.getElementById(id);
-const esc = (s) =>
-  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -15,6 +15,7 @@ let chosen = null;
 let prefs = null;
 let thresholds = [];
 let overrides = {};
+let activePane = 'activity';
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 let registration = null;
 let subscription = null;
@@ -24,7 +25,11 @@ const lastSeen = () => { try { return Number(localStorage.getItem(seenKey)) || 0
 const markSeen = () => { try { localStorage.setItem(seenKey, String(Date.now())); } catch {} };
 
 async function post(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
   const data = await res.json();
   if (!res.ok || !data.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
@@ -32,8 +37,18 @@ async function post(path, body) {
 
 function message(text, bad = false) {
   const el = $('push-message');
-  el.className = `banner ${bad ? 'bad' : ''} ${text ? '' : 'hidden'}`;
+  if (!el) return;
+  el.className = `banner ${bad ? 'bad' : 'ok'} ${text ? '' : 'hidden'}`;
   el.textContent = text;
+}
+
+function setPane(name) {
+  activePane = name;
+  for (const b of document.querySelectorAll('#alerts-tabs button[data-atab]')) {
+    b.classList.toggle('active', b.dataset.atab === name);
+  }
+  $('alerts-pane-activity')?.classList.toggle('hidden', name !== 'activity');
+  $('alerts-pane-settings')?.classList.toggle('hidden', name !== 'settings');
 }
 
 const filters = { q: '', cat: '', span: 0 };
@@ -41,92 +56,117 @@ const filters = { q: '', cat: '', span: 0 };
 function visibleAlerts() {
   const q = filters.q.trim().toLowerCase();
   const cutoff = filters.span ? Date.now() - filters.span : 0;
-  return alerts.filter((a) => (!filters.cat || a.category === filters.cat)
-    && a.at >= cutoff
-    && (!q || `${a.title} ${a.body}`.toLowerCase().includes(q)));
+  return alerts.filter((a) =>
+    (!filters.cat || a.category === filters.cat) &&
+    a.at >= cutoff &&
+    (!q || `${a.title} ${a.body}`.toLowerCase().includes(q))
+  );
+}
+
+function updateBadges(unread) {
+  const txt = unread > 99 ? '99+' : String(unread);
+  const hide = !unread || sheet?.open;
+  for (const id of ['alerts-badge', 'alerts-badge-sm']) {
+    const el = $(id);
+    if (!el) continue;
+    el.textContent = txt;
+    el.classList.toggle('hidden', hide);
+  }
 }
 
 function renderHistory(force = false) {
   const unread = alerts.filter((a) => a.at > lastSeen()).length;
-  $('alerts-badge').textContent = unread > 99 ? '99+' : String(unread);
-  $('alerts-badge').classList.toggle('hidden', !unread || sheet.open);
+  updateBadges(unread);
+
   const sig = `${alerts.length ? `${alerts.length}:${alerts[0].at}:${alerts[0].title}` : '0'}|${filters.q}|${filters.cat}|${filters.span}`;
   if (sig === lastAlertsSig && !force) return;
   lastAlertsSig = sig;
+
   const shown = visibleAlerts();
-  $('alerts-list').innerHTML = shown.length
+  const host = $('alerts-list');
+  if (!host) return;
+  host.innerHTML = shown.length
     ? shown.map((a) => `<div class="alert ${a.urgent ? 'urgent' : ''} ${a.suppressed ? 'suppressed' : ''}">
-        <div class="at-top"><b>${esc(a.title)}</b><time>${esc(new Date(a.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</time></div>
-        <div class="at-body">${esc(a.body)}${a.suppressed ? `<span class="tag">Not sent: ${esc(a.suppressed)}</span>` : ''}</div>
+        <div class="at-top"><b>${esc(a.title)}</b><time>${esc(fmtDateTime(a.at))}</time></div>
+        <div class="at-body">${esc(a.body)}${a.suppressed ? ` <span class="tag">${esc(a.suppressed)}</span>` : ''}</div>
       </div>`).join('')
-    : `<div class="empty">${alerts.length ? 'No alerts match' : 'Nothing to report yet'}</div>`;
+    : `<div class="empty">${alerts.length ? 'No matching alerts' : 'No alerts recorded'}</div>`;
 }
 
 function renderFilters() {
-  const opts = (first) => `<option value="">${first}</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
-  if ($('alerts-cat').options.length !== categories.length + 1) {
-    $('alerts-cat').innerHTML = opts('All categories');
-    $('alerts-cat').value = filters.cat;
-    $('snooze-category').innerHTML = `<option value="all">All categories</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
+  const catSel = $('alerts-cat');
+  const snoozeSel = $('snooze-category');
+  if (!catSel || !snoozeSel) return;
+  if (catSel.options.length !== categories.length + 1) {
+    catSel.innerHTML = `<option value="">All categories</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
+    catSel.value = filters.cat;
+    snoozeSel.innerHTML = `<option value="all">All categories</option>${categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}`;
   }
 }
 
 function renderControls() {
   const on = Boolean(subscription) && Boolean(prefs);
-  $('push-controls').classList.toggle('hidden', !on);
+  $('push-controls')?.classList.toggle('hidden', !on);
   if (!on) return;
   const q = prefs.quietHours;
   $('quiet-enabled').checked = q.enabled;
   $('quiet-start').value = q.start;
   $('quiet-end').value = q.end;
   $('quiet-bypass').checked = q.bypassCritical;
-  const names = Object.fromEntries([['all', 'All categories'], ...categories.map((c) => [c.id, c.label])]);
+
+  const names = Object.fromEntries([['all', 'All'], ...categories.map((c) => [c.id, c.label])]);
   const active = Object.entries(prefs.snoozes || {}).filter(([, until]) => until > Date.now());
   $('snooze-active').innerHTML = active.length
-    ? active.map(([id, until]) => `<div class="cat"><span>${esc(names[id] || id)} snoozed until ${esc(new Date(until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="btn ghost" data-unsnooze="${esc(id)}">Cancel</button></div>`).join('')
+    ? active.map(([id, until]) => `<div class="setting-row"><span class="muted">${esc(names[id] || id)} until ${esc(fmtDateTime(until))}</span><button type="button" class="btn ghost xs" data-unsnooze="${esc(id)}">Clear</button></div>`).join('')
     : '';
 }
 
 function renderThresholds() {
-  $('thresholds-form').innerHTML = thresholds.map((t) => {
+  const form = $('thresholds-form');
+  if (!form) return;
+  form.innerHTML = thresholds.map((t) => {
     const v = overrides[t.id] || t;
     return `<div class="field"><span>${esc(t.label)}</span><span class="pair">
-      <input type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="high" value="${v.high}" aria-label="${esc(t.label)} alert at">
-      <input type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="low" value="${v.low}" aria-label="${esc(t.label)} clears below">${esc(t.unit)}</span></div>`;
-  }).join('') + '<small class="muted">Alert at the first value, clear below the second.</small>';
+      <input class="input sm num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="high" value="${v.high}" title="Alert at" aria-label="${esc(t.label)} alert at">
+      <span class="faint">/</span>
+      <input class="input sm num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="low" value="${v.low}" title="Clear below" aria-label="${esc(t.label)} clear below">
+      <span class="muted small">${esc(t.unit)}</span></span></div>`;
+  }).join('');
 }
 
 function renderPush() {
   const status = $('push-status');
-  const enable = $('btn-push-enable');
+  const enableBtn = $('btn-push-enable');
   const on = Boolean(subscription);
-  $('push-on').classList.toggle('hidden', !on);
-  enable.classList.toggle('hidden', on);
-  enable.disabled = false;
+  $('push-on')?.classList.toggle('hidden', !on);
+  enableBtn?.classList.toggle('hidden', on);
+  if (enableBtn) enableBtn.disabled = false;
 
   if (!supported || !window.isSecureContext) {
-    enable.classList.add('hidden');
+    enableBtn?.classList.add('hidden');
     status.textContent = isIos && !standalone
-      ? 'To get notifications, tap Share in Safari, choose “Add to Home Screen”, then open the app from there.'
-      : 'This browser cannot receive notifications. Open the app over HTTPS in a supported browser.';
+      ? 'Add to Home Screen in Safari to enable push.'
+      : 'Requires HTTPS in a supported browser.';
   } else if (Notification.permission === 'denied') {
-    enable.classList.add('hidden');
-    status.textContent = 'Notifications are blocked. Allow them for this app in Settings.';
+    enableBtn?.classList.add('hidden');
+    status.textContent = 'Blocked in browser settings.';
   } else {
-    status.textContent = on ? 'Notifications are on for this device.' : 'Notifications are off for this device.';
+    status.textContent = on ? 'Enabled on this device' : 'Off on this device';
   }
 
   renderControls();
-  $('push-categories').innerHTML = on
-    ? categories.map((c) => `<label class="cat">
-        <span><b>${esc(c.label)}</b><small>${esc(c.hint)}</small></span>
-        <input type="checkbox" value="${esc(c.id)}" ${chosen?.includes(c.id) ? 'checked' : ''}>
-      </label>`).join('')
-    : '';
+  const catHost = $('push-categories');
+  if (catHost) {
+    catHost.classList.toggle('hidden', !on);
+    catHost.innerHTML = on
+      ? categories.map((c) => `<label class="cat">
+          <span><b>${esc(c.label)}</b><small>${esc(c.hint)}</small></span>
+          <input type="checkbox" class="switch" value="${esc(c.id)}" ${chosen?.includes(c.id) ? 'checked' : ''}>
+        </label>`).join('')
+      : '';
+  }
 }
 
-// Tell the server about the subscription. Also run on every open, so a server
-// that lost or expired it recovers without any tapping.
 async function sync(selected) {
   const data = await post('/api/push/subscribe', { subscription: subscription.toJSON(), categories: selected });
   chosen = data.categories;
@@ -140,7 +180,6 @@ async function enable() {
   button.disabled = true;
   message('');
   try {
-    // iOS only shows the prompt when it is requested directly from the tap.
     if ((await Notification.requestPermission()) !== 'granted') return;
     const { publicKey } = await (await fetch('/api/push/key')).json();
     registration = await navigator.serviceWorker.ready;
@@ -159,14 +198,16 @@ async function refresh() {
     ({ alerts, categories } = data);
     thresholds = data.thresholds || thresholds;
     overrides = data.overrides || {};
-    if (sheet.open) markSeen();
+    if (sheet?.open) markSeen();
     renderFilters();
-    if (!sheet.open || !$('thresholds-box').open) renderThresholds();
+    if (!sheet?.open || !$('thresholds-box')?.open) renderThresholds();
     renderHistory();
   } catch {}
 }
 
-function open() {
+export function openAlerts(pane = null) {
+  if (!sheet) return;
+  if (pane) setPane(pane);
   if (!sheet.open) sheet.showModal();
   markSeen();
   message('');
@@ -179,71 +220,100 @@ async function savePrefs(path, body) {
   try {
     const data = await post(path, { endpoint: subscription.endpoint, tz, ...body });
     prefs = { quietHours: data.quietHours, snoozes: data.snoozes };
-    message('Saved.');
+    message('Saved');
   } catch (err) {
     message(err.message, true);
   }
   renderControls();
 }
 
-$('btn-snooze').addEventListener('click', () => savePrefs('/api/push/snooze', { category: $('snooze-category').value, until: $('snooze-for').value }));
-$('snooze-active').addEventListener('click', (e) => {
-  const id = e.target.dataset?.unsnooze;
-  if (id) savePrefs('/api/push/snooze', { category: id, until: 'off' });
-});
-$('quiet-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  savePrefs('/api/push/prefs', { quietHours: { enabled: $('quiet-enabled').checked, start: $('quiet-start').value, end: $('quiet-end').value, tz, bypassCritical: $('quiet-bypass').checked } });
-});
 async function saveThresholds(body) {
   try {
     const data = await post('/api/push/thresholds', body);
     thresholds = data.thresholds;
     overrides = data.overrides;
     renderThresholds();
-    message('Thresholds saved. They apply immediately.');
+    message('Thresholds updated');
   } catch (err) {
     message(err.message, true);
   }
 }
-$('btn-thr-save').addEventListener('click', () => {
+
+// Wire controls
+$('alerts-tabs')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-atab]');
+  if (b) setPane(b.dataset.atab);
+});
+
+sheet?.addEventListener('click', (e) => {
+  if (e.target === sheet) sheet.close();
+});
+
+$('btn-alerts')?.addEventListener('click', () => openAlerts());
+$('btn-top-alerts')?.addEventListener('click', () => openAlerts());
+$('btn-alerts-close')?.addEventListener('click', () => sheet?.close());
+$('btn-push-enable')?.addEventListener('click', enable);
+
+$('btn-snooze')?.addEventListener('click', () =>
+  savePrefs('/api/push/snooze', { category: $('snooze-category').value, until: $('snooze-for').value })
+);
+$('snooze-active')?.addEventListener('click', (e) => {
+  const id = e.target.dataset?.unsnooze;
+  if (id) savePrefs('/api/push/snooze', { category: id, until: 'off' });
+});
+$('quiet-form')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  savePrefs('/api/push/prefs', {
+    quietHours: {
+      enabled: $('quiet-enabled').checked,
+      start: $('quiet-start').value,
+      end: $('quiet-end').value,
+      tz,
+      bypassCritical: $('quiet-bypass').checked,
+    },
+  });
+});
+
+$('btn-thr-save')?.addEventListener('click', () => {
   const values = {};
-  for (const i of document.querySelectorAll('#thresholds-form input')) (values[i.dataset.thr] ||= {})[i.dataset.k] = i.value;
+  for (const i of document.querySelectorAll('#thresholds-form input')) {
+    (values[i.dataset.thr] ||= {})[i.dataset.k] = i.value;
+  }
   saveThresholds({ values });
 });
-$('btn-thr-reset').addEventListener('click', () => saveThresholds({ reset: true }));
-$('alerts-search').addEventListener('input', (e) => { filters.q = e.target.value; renderHistory(); });
-$('alerts-cat').addEventListener('change', (e) => { filters.cat = e.target.value; renderHistory(); });
-$('alerts-time').addEventListener('change', (e) => { filters.span = Number(e.target.value); renderHistory(); });
+$('btn-thr-reset')?.addEventListener('click', () => saveThresholds({ reset: true }));
 
-$('btn-alerts').addEventListener('click', open);
-$('btn-alerts-close').addEventListener('click', () => sheet.close());
-$('btn-push-enable').addEventListener('click', enable);
-$('btn-push-test').addEventListener('click', async (e) => {
+$('alerts-search')?.addEventListener('input', (e) => { filters.q = e.target.value; renderHistory(); });
+$('alerts-cat')?.addEventListener('change', (e) => { filters.cat = e.target.value; renderHistory(); });
+$('alerts-time')?.addEventListener('change', (e) => { filters.span = Number(e.target.value); renderHistory(); });
+
+$('btn-push-test')?.addEventListener('click', async (e) => {
   e.target.disabled = true;
   try {
     await sync();
     await post('/api/push/test', { endpoint: subscription.endpoint });
-    message('Test sent.');
+    message('Test push sent');
   } catch (err) {
     message(err.message, true);
   } finally {
     e.target.disabled = false;
   }
 });
-$('btn-push-test-digest').addEventListener('click', async (e) => {
+
+$('btn-push-test-digest')?.addEventListener('click', async (e) => {
   e.target.disabled = true;
   try {
     await sync();
     await post('/api/push/test-digest', { endpoint: subscription.endpoint });
-    message('Test digest sent.');
+    message('Test digest sent');
   } catch (err) {
     message(err.message, true);
   } finally {
     e.target.disabled = false;
   }
 });
-$('btn-push-disable').addEventListener('click', async () => {
+
+$('btn-push-disable')?.addEventListener('click', async () => {
   try {
     await post('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => {});
     await subscription.unsubscribe();
@@ -254,7 +324,8 @@ $('btn-push-disable').addEventListener('click', async () => {
   }
   renderPush();
 });
-$('push-categories').addEventListener('change', async () => {
+
+$('push-categories')?.addEventListener('change', async () => {
   const selected = [...document.querySelectorAll('#push-categories input:checked')].map((i) => i.value);
   try {
     await sync(selected);
@@ -268,7 +339,7 @@ $('push-categories').addEventListener('change', async () => {
 async function init() {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data?.type === 'open-alerts') open();
+      if (e.data?.type === 'open-alerts') openAlerts('activity');
       else if (e.data?.type === 'alerts-changed') refresh();
     });
     try {
@@ -282,14 +353,14 @@ async function init() {
     }
   }
   await refresh();
-  if (location.hash === '#alerts') open();
+  if (location.hash === '#alerts') openAlerts('activity');
 }
 
 init();
 window.addEventListener('apm:alerts', (e) => {
   if (!e.detail?.alerts) return;
   ({ alerts, categories } = e.detail);
-  if (sheet.open) markSeen();
+  if (sheet?.open) markSeen();
   renderHistory();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

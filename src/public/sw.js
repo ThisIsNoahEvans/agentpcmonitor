@@ -1,5 +1,9 @@
-const CACHE = 'apm-shell-v5';
-const ASSETS = new Set(['/style.css', '/app.js', '/alerts.js', '/timeline.js', '/history.js', '/forecast.js', '/actions.js', '/usage.js', '/tabs.js', '/icon.svg']);
+const CACHE = 'apm-shell-v6';
+const ASSETS = new Set([
+  '/style.css', '/app.js', '/fmt.js', '/prefs.js', '/charts.js', '/alerts.js',
+  '/worktrees.js', '/timeline.js', '/history.js', '/forecast.js', '/actions.js',
+  '/usage.js', '/tabs.js', '/customize.js', '/icon.svg',
+]);
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {

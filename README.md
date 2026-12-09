@@ -22,8 +22,8 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
 - **History:** CPU, RAM, GPU, disk and I/O trends over 1h to 30d. Click a CPU, Memory, GPU or Disk card for the detail view and range picker.
 - **Alerts:** Web Push to your phone or desktop, with per-device categories.
-- **Layout:** a sidebar with status pills and five tabs (Overview, AI, Agents, Machine, Storage). Each tab fits one laptop screen; long lists scroll inside their card. Overview leads with an attention strip of anything that needs you.
-- Live updates over Server-Sent Events, installable as a PWA.
+- **Layout & customisation:** slim navigation rail with live status badges across five views (Overview, AI, Agents, Machine, Storage), top attention pills, interactive hoverable charts, searchable/sortable tables, contextual inspectors, command palette (`⌘K` / `/`), pause/resume live stream (`P`), themes (Obsidian, Slate, Light, System), density toggle, and toggleable/reorderable Overview widgets.
+- Live updates over Server-Sent Events, installable as a PWA with mobile bottom navigation.
 
 ## Requirements
 
