@@ -55,8 +55,13 @@ export function togglePause() {
 
 function updateLiveIndicator() {
   const btn = $('btn-live');
+  const topBtn = $('btn-top-live');
   const txt = $('live-text');
   const hint = $('live-action');
+  if (topBtn) {
+    topBtn.classList.toggle('paused', paused);
+    topBtn.classList.toggle('off', !paused && streamStatus === 'off');
+  }
   if (!btn) return;
   btn.classList.toggle('paused', paused);
   btn.classList.toggle('off', !paused && streamStatus === 'off');
@@ -341,8 +346,14 @@ function renderHero(s) {
     updateBarSpan(h.disk.nvmeBar, nvme.usedPct, levelColor(nvme.usedPct, 80, 92) || C.disk);
     setText(h.disk.nvmeFree, `${fmtBytes(nvme.availBytes)}`);
   }
-  setText(h.disk.net, `↓${fmtBytes(system.network.rxBytesPerSec)} ↑${fmtBytes(system.network.txBytesPerSec)}`);
-  setText(h.disk.dio, `R ${fmtBytes(system.diskIo.readBytesPerSec)} W ${fmtBytes(system.diskIo.writeBytesPerSec)}`);
+  const fmtShortIo = (b) => {
+    if (!Number.isFinite(b) || b < 1024) return `${Math.round(b || 0)}B`;
+    if (b < 1024 ** 2) return `${(b / 1024).toFixed(0)}K`;
+    if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)}M`;
+    return `${(b / 1024 ** 3).toFixed(1)}G`;
+  };
+  setText(h.disk.net, `↓ ${fmtShortIo(system.network.rxBytesPerSec)} ↑ ${fmtShortIo(system.network.txBytesPerSec)}`);
+  setText(h.disk.dio, `R ${fmtShortIo(system.diskIo.readBytesPerSec)} W ${fmtShortIo(system.diskIo.writeBytesPerSec)}`);
 }
 
 /* ---------- AI Capacity & Accounts ---------- */
@@ -420,8 +431,8 @@ function fullLimitRow(a, mode, pins, fMap) {
   let tag = '';
   if (a.limitReached) tag = `<span class="tag bad">At limit ${esc(cappedReset(a))}</span>`;
   else if (a.status === 'error') tag = `<span class="tag bad">${esc(limitErrLabel(a))}</span>`;
-  else if (a.stale && a.updatedAt) tag = '<span class="tag warn">Cached</span>';
-  else if (a.status === 'rate-limited') tag = '<span class="tag warn">Stale</span>';
+  else if (a.status === 'rate-limited') tag = '<span class="tag warn">Rate-limited</span>';
+  else if (a.stale && a.updatedAt) tag = '<span class="tag">Cached</span>';
   else if (a.status === 'untracked') tag = '<span class="tag">Untracked</span>';
   else if (a.plan) tag = `<span class="tag">${esc(a.plan)}</span>`;
 
@@ -620,7 +631,19 @@ function renderRunners(rd, force = false) {
 
   // Machine full runners list
   if (getActiveTab() === 'machine') {
-    $('runners-alerts').innerHTML = alerts.slice(0, 3).map((a) => `<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`).join('');
+    const downNames = runners.filter((r) => !r.service.active).map((r) => r.name);
+    const otherAlerts = alerts.filter((a) => !/inactive|dead|down/i.test(a.message));
+    const banners = [];
+    if (downNames.length === 1) banners.push(`<div class="banner bad">${esc(downNames[0])} is offline</div>`);
+    else if (downNames.length > 1) banners.push(`<div class="banner bad">${downNames.length} runners offline (${esc(downNames.join(', '))})</div>`);
+    for (const a of otherAlerts.slice(0, 2)) {
+      banners.push(`<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`);
+    }
+    $('runners-alerts').innerHTML = banners.join('');
+
+    const issueCount = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0).length;
+    const issBtn = document.querySelector('#runners-filter button[data-f="issues"]');
+    if (issBtn) issBtn.textContent = issueCount ? `Issues (${issueCount})` : 'Issues';
     let list = runners;
     if (runnersFilter === 'busy') list = runners.filter((r) => r.busy);
     else if (runnersFilter === 'issues') list = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0);
@@ -660,18 +683,26 @@ function renderSensors(s) {
   const pwr = s.hardware?.power;
   const tu = getPrefs().tempUnit;
 
+  // Deduplicate redundant NVMe Sensor 1 when Composite exists, and format clean labels
+  const compositeChips = new Set(sensors.filter((x) => x.label === 'Composite').map((x) => x.chip));
+  const dimmSeen = { n: 0 };
   const chips = [];
   for (const x of sensors) {
-    const lbl = x.chip === 'CPU' ? `CPU ${x.label}` : x.label === 'temp1' || x.label === 'Composite' ? x.chip : `${x.chip} ${x.label}`;
+    if (x.label === 'Sensor 1' && compositeChips.has(x.chip)) continue;
+    let lbl;
+    if (x.chip === 'CPU') lbl = x.label === 'Tctl' ? 'CPU' : `CPU ${x.label}`;
+    else if (x.chip.startsWith('nvme ')) lbl = x.chip.replace(/^nvme\s+nvme/i, 'NVMe ');
+    else if (x.chip === 'DDR5 DIMM') { dimmSeen.n += 1; lbl = `DIMM ${dimmSeen.n}`; }
+    else lbl = x.label === 'temp1' || x.label === 'Composite' ? x.chip : `${x.chip} ${x.label}`;
     const hist = x.chip === 'CPU' ? ' data-history="m-cpu" data-metric="cpuTemp"' : '';
     chips.push({ label: lbl, val: fmtTempPrecise(x.tempC, tu), sev: tempSev(x.tempC, x.chip), hist });
   }
   if (gpu?.available) {
     if (gpu.tempC != null) chips.push({ label: 'GPU', val: fmtTempPrecise(gpu.tempC, tu), sev: tempSev(gpu.tempC, 'GPU'), hist: ' data-history="m-gpu" data-metric="gpuTemp"' });
-    if (gpu.powerDrawW != null) chips.push({ label: 'GPU power', val: `${Math.round(gpu.powerDrawW)}/${Math.round(gpu.powerLimitW || 0)}W`, sev: '', hist: ' data-history="m-gpu"' });
+    if (gpu.powerDrawW != null) chips.push({ label: 'GPU pwr', val: `${Math.round(gpu.powerDrawW)}/${Math.round(gpu.powerLimitW || 0)}W`, sev: '', hist: ' data-history="m-gpu"' });
   }
   if (pwr?.watts != null) {
-    chips.push({ label: 'CPU power', val: `${Math.round(pwr.watts)} W`, sev: '', hist: '' });
+    chips.push({ label: 'CPU pwr', val: `${Math.round(pwr.watts)} W`, sev: '', hist: '' });
   }
 
   if (getActiveTab() === 'machine' && $('sensors-strip')) {
@@ -1205,6 +1236,7 @@ export async function runCleanupAction(dry) {
 
 // Button listeners
 $('btn-live')?.addEventListener('click', togglePause);
+$('btn-top-live')?.addEventListener('click', togglePause);
 $('btn-host-info')?.addEventListener('click', inspectHost);
 $('btn-mobile-host')?.addEventListener('click', inspectHost);
 $('btn-inspector-close')?.addEventListener('click', () => $('inspector-sheet')?.close());

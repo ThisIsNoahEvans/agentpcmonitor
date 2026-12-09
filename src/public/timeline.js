@@ -109,7 +109,8 @@ function renderKpis(d) {
   const failedCount = lanes.filter((l) => l.intervals.some((iv) => iv.state === 'failed')).length;
 
   const tile = (label, val, sub, filterState = '') => {
-    const cls = `kpi${filterState ? ' clickable' : ''}${filterState && stateFilter === filterState ? ' active' : ''}`;
+    const isActive = Boolean(filterState && filterState !== 'all' && stateFilter === filterState);
+    const cls = `kpi${filterState ? ' clickable' : ''}${isActive ? ' active' : ''}`;
     return `<button type="button" class="${cls}" ${filterState ? `data-kpi-filter="${filterState}"` : 'disabled'}>
       <span>${label}</span><b class="num">${val}</b>${sub ? `<small>${sub}</small>` : ''}
     </button>`;

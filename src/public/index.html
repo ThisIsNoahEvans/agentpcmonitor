@@ -97,6 +97,7 @@
           <div id="attention" class="attention" aria-live="polite"></div>
         </div>
         <div class="topbar-right">
+          <button id="btn-top-live" class="icon-btn mobile-only" type="button" aria-label="Live status" title="Pause / resume"><span class="m-live-dot"></span></button>
           <button id="btn-top-cmd" class="icon-btn mobile-only" type="button" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
           <button id="btn-top-alerts" class="icon-btn mobile-only" type="button" aria-label="Alerts">
             <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
@@ -136,7 +137,7 @@
                     <button type="button" data-mode="left">Left</button>
                     <button type="button" data-mode="used">Used</button>
                   </div>
-                  <a class="link-btn" href="#ai" data-goto="ai">All</a>
+                  <a class="link-btn" href="#ai" data-goto="ai">Manage →</a>
                 </div>
               </div>
               <div id="limits-compact" class="limits-compact"></div>
@@ -280,9 +281,9 @@
                   <input id="tl-search" class="input sm w-160" type="search" placeholder="Filter threads…" aria-label="Filter timeline threads">
                   <div class="seg sm" id="tl-state-filter" role="group" aria-label="Filter state">
                     <button type="button" data-state="all" class="active">All</button>
-                    <button type="button" data-state="running">Running</button>
-                    <button type="button" data-state="waiting">Waiting</button>
-                    <button type="button" data-state="failed">Failed</button>
+                    <button type="button" data-state="running"><i class="st-dot running"></i>Running</button>
+                    <button type="button" data-state="waiting"><i class="st-dot waiting"></i>Waiting</button>
+                    <button type="button" data-state="failed"><i class="st-dot failed"></i>Failed</button>
                   </div>
                 </div>
                 <div class="head-controls">
