@@ -1,163 +1,327 @@
-// Agent timeline: KPI tiles, per-thread run lanes (scrolling) and a pinned CPU/RAM/concurrency
-// chart. The same load chart also draws the Overview's "Last 24 hours" card.
+// Interactive Agent Timeline (searchable, filterable, synchronized load crosshair)
+// + Overview's interactive Activity chart (range switcher & clickable series toggles).
+import { renderInteractiveChart, timeTicks } from './charts.js';
+import { esc, fmtDateTime, fmtDur } from './fmt.js';
+import { getPrefs, setOverviewSeries, setPref, subscribePrefs } from './prefs.js';
+import { getActiveTab } from './tabs.js';
+
 const $ = (id) => document.getElementById(id);
-const esc = (s) =>
-  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const LANE = 12, GAP = 5, LABEL_W = 180, PAD = 8, AXIS = 18;
-const LABEL = { running: 'Running', waiting: 'Waiting on you', finished: 'Finished', failed: 'Failed', cancelled: 'Cancelled' };
-let range = '24h';
-let data = null; // current range, for the Agents tab
-let day = null; // always 24h, for the Overview chart
+const LANE = 13;
+const GAP = 6;
+const LABEL_W = 190;
+const PAD = 8;
+const STATE_LABEL = {
+  running: 'Running',
+  waiting: 'Waiting',
+  finished: 'Finished',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
 
-function dur(ms) {
-  const m = Math.round(ms / 60000);
-  if (m < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+let agentsRange = '24h';
+let stateFilter = 'all'; // 'all' | 'running' | 'waiting' | 'failed'
+let searchQuery = '';
+
+const cache = { '24h': null, '7d': null };
+
+function scaleX(from, to, x0, x1) {
+  const span = Math.max(1, to - from);
+  return (t) => x0 + ((t - from) / span) * (x1 - x0);
 }
 
-// Local-time tick marks: every 3 hours for a day, every day for a week.
-function ticks(from, to) {
-  const span = to - from;
-  const step = span > 2 * 86_400_000 ? 86_400_000 : span > 6 * 3_600_000 ? 3 * 3_600_000 : 3_600_000;
-  const d = new Date(from);
-  if (step >= 86_400_000) d.setHours(24, 0, 0, 0);
-  else d.setMinutes(0, 0, 0), d.setHours(Math.ceil((d.getHours() + 0.01) / (step / 3_600_000)) * (step / 3_600_000));
+function buildLoadSeries(d, enabled = { cpu: true, mem: true, agents: true }) {
   const out = [];
-  for (let t = d.getTime(); t < to; t += step) {
-    const dt = new Date(t);
-    out.push([t, step >= 86_400_000 ? dt.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })]);
+  const load = d.load || [];
+  const conc = d.concurrency || [];
+  if (enabled.agents && conc.length) {
+    out.push({
+      id: 'agents',
+      label: 'Agents',
+      color: 'var(--gpu)',
+      unit: '',
+      axis: 'right',
+      step: true,
+      max: Math.max(1, d.stats?.peakConcurrency || 0),
+      points: conc,
+    });
+  }
+  if (enabled.mem && load.length) {
+    out.push({
+      id: 'mem',
+      label: 'RAM',
+      color: 'var(--mem)',
+      unit: '%',
+      points: load.map((s) => [s[0], s[2]]),
+    });
+  }
+  if (enabled.cpu && load.length) {
+    out.push({
+      id: 'cpu',
+      label: 'CPU',
+      color: 'var(--cpu)',
+      unit: '%',
+      area: true,
+      points: load.map((s) => [s[0], s[1]]),
+    });
   }
   return out;
 }
 
-const scaleX = (from, to, x0, x1) => (t) => x0 + ((t - from) / (to - from)) * (x1 - x0);
-
-// CPU/RAM % lines plus agent concurrency (shaded, its own scale) over [from, to].
-function loadChart(el, d, { label = true } = {}) {
-  const w = Math.max(200, el.clientWidth), h = Math.max(80, el.clientHeight);
-  const { from, to, load = [], concurrency = [], stats = {} } = d;
-  const x0 = label ? LABEL_W : 34, x1 = w - 30, top = 6, bottom = h - AXIS;
-  const x = scaleX(from, to, x0, x1);
-  const y = (pct) => bottom - (Math.min(100, Math.max(0, pct)) / 100) * (bottom - top);
-  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="CPU, RAM and agent concurrency">`;
-  for (const p of [0, 50, 100]) {
-    svg += `<line class="grid" x1="${x0}" x2="${x1}" y1="${y(p)}" y2="${y(p)}"/><text x="${x0 - 6}" y="${y(p) + 3}" text-anchor="end">${p}%</text>`;
+function renderOverviewActivity() {
+  const el = $('ov-activity');
+  if (!el || !el.offsetParent) return;
+  const prefs = getPrefs();
+  const d = cache[prefs.overviewRange];
+  if (!d) return;
+  const series = buildLoadSeries(d, prefs.overviewSeries);
+  if (!series.length) {
+    el.innerHTML = '<div class="empty">Enable a series above</div>';
+    return;
   }
-  for (const [t, l] of ticks(from, to)) svg += `<line class="grid v" x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${bottom}"/><text x="${x(t)}" y="${h - 4}" text-anchor="middle">${l}</text>`;
-  if (label) svg += `<text class="lbl" x="${PAD}" y="${top + 10}">Load</text><text x="${PAD}" y="${top + 24}">CPU · RAM · agents</text>`;
-  // Agents first, as a soft stepped area on its own scale (right axis), so the CPU/RAM lines sit on top.
-  if (concurrency.length) {
-    const maxC = Math.max(1, stats.peakConcurrency || 0, ...concurrency.map((c) => c[1]));
-    const cy = (n) => (bottom - (n / maxC) * (bottom - top)).toFixed(1);
-    let p = `M${x(concurrency[0][0]).toFixed(1)},${bottom}`, prev = 0;
-    for (const [t, n] of concurrency) {
-      const xt = x(t).toFixed(1);
-      p += ` L${xt},${cy(prev)} L${xt},${cy(n)}`;
-      prev = n;
-    }
-    svg += `<path class="conc" d="${p} L${x1},${cy(prev)} L${x1},${bottom} Z"/>`;
-    svg += `<text x="${x1 + 4}" y="${top + 8}" fill="var(--gpu)">${maxC}</text><text x="${x1 + 4}" y="${bottom}" fill="var(--gpu)">0</text>`;
-  }
-  if (load.length) {
-    const pts = (i) => load.map((s) => `${x(s[0]).toFixed(1)},${y(s[i]).toFixed(1)}`).join(' ');
-    svg += `<polygon class="area" points="${x(load[0][0]).toFixed(1)},${bottom} ${pts(1)} ${x(load.at(-1)[0]).toFixed(1)},${bottom}"/>`;
-    svg += `<polyline class="tl-line" stroke="var(--mem)" points="${pts(2)}"/><polyline class="tl-line" stroke="var(--cpu)" points="${pts(1)}"/>`;
-  }
-  el.innerHTML = `${svg}</svg>`;
+  renderInteractiveChart(el, {
+    from: d.from,
+    to: d.to,
+    leftMax: 100,
+    leftUnit: '%',
+    leftPad: 36,
+    rightPad: 26,
+    ariaLabel: `CPU, RAM and agent concurrency (${prefs.overviewRange})`,
+    series,
+  });
 }
 
-function kpis(d) {
+function syncOverviewControls() {
+  const prefs = getPrefs();
+  for (const b of document.querySelectorAll('#ov-series-toggles button[data-series]')) {
+    b.classList.toggle('active', Boolean(prefs.overviewSeries[b.dataset.series]));
+  }
+  for (const b of document.querySelectorAll('#ov-act-range button[data-range]')) {
+    b.classList.toggle('active', b.dataset.range === prefs.overviewRange);
+  }
+}
+
+function renderKpis(d) {
+  const host = $('tl-stats');
+  if (!host) return;
   const { stats, lanes } = d;
-  const tile = (k, v, sub = '') => `<div class="kpi"><span>${k}</span><b class="num">${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
-  const running = lanes.filter((l) => l.intervals.some((iv) => (iv.state === 'running' || iv.state === 'waiting') && iv.end >= d.to - 120_000)).length;
-  $('tl-stats').innerHTML = [
-    tile('Active now', running),
-    tile('Peak concurrency', stats.peakConcurrency),
-    tile('Runs', stats.runs, `${d.laneCount ?? lanes.length} threads`),
-    tile('Waiting on you', dur(stats.waitingMs)),
-    tile('Longest wait', dur(stats.longestWaitMs)),
+  const activeNow = lanes.filter((l) => l.intervals.some((iv) => (iv.state === 'running' || iv.state === 'waiting') && iv.end >= d.to - 120_000)).length;
+  const failedCount = lanes.filter((l) => l.intervals.some((iv) => iv.state === 'failed')).length;
+
+  const tile = (label, val, sub, filterState = '') => {
+    const cls = `kpi${filterState ? ' clickable' : ''}${filterState && stateFilter === filterState ? ' active' : ''}`;
+    return `<button type="button" class="${cls}" ${filterState ? `data-kpi-filter="${filterState}"` : 'disabled'}>
+      <span>${label}</span><b class="num">${val}</b>${sub ? `<small>${sub}</small>` : ''}
+    </button>`;
+  };
+
+  host.innerHTML = [
+    tile('Active', activeNow, 'now', 'running'),
+    tile('Peak parallel', stats.peakConcurrency, agentsRange),
+    tile('Runs', stats.runs, `${d.laneCount ?? lanes.length} threads`, 'all'),
+    tile('Waiting', fmtDur(stats.waitingMs), `max ${fmtDur(stats.longestWaitMs)}`, 'waiting'),
+    tile('Failed threads', failedCount, agentsRange, 'failed'),
   ].join('');
 }
 
-function lanesSvg(d) {
+let laneXFn = null;
+
+function filteredLanes(d) {
+  const q = searchQuery.trim().toLowerCase();
+  return d.lanes.filter((l) => {
+    if (stateFilter !== 'all' && !l.intervals.some((iv) => iv.state === stateFilter)) return false;
+    if (q && !`${l.project} ${l.title}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function renderLanes(d) {
   const body = $('tl-body');
-  const w = Math.max(400, body.clientWidth);
-  const { from, to, lanes } = d;
-  const x = scaleX(from, to, LABEL_W, w - 30);
-  const H = PAD + lanes.length * (LANE + GAP);
+  if (!body) return;
+  const lanes = filteredLanes(d);
+  if (!lanes.length) {
+    laneXFn = null;
+    body.innerHTML = `<div class="empty">${d.lanes.length ? 'No matching runs' : 'No agent runs in this window'}</div>`;
+    return;
+  }
+
+  const w = Math.max(420, body.clientWidth);
+  const { from, to } = d;
+  const x1 = w - 28;
+  const x = scaleX(from, to, LABEL_W, x1);
+  laneXFn = x;
+  const H = PAD + lanes.length * (LANE + GAP) + 4;
+
   let svg = `<svg width="${w}" height="${H}" viewBox="0 0 ${w} ${H}" role="img" aria-label="Agent run timeline">`;
-  for (const [t] of ticks(from, to)) svg += `<line class="grid v" x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}"/>`;
+  for (const [t] of timeTicks(from, to, Math.max(4, Math.floor((x1 - LABEL_W) / 95)))) {
+    const xx = x(t).toFixed(1);
+    svg += `<line class="grid v" x1="${xx}" x2="${xx}" y1="0" y2="${H}"/>`;
+  }
+
   lanes.forEach((l, i) => {
     const top = PAD / 2 + i * (LANE + GAP);
-    const name = `${l.project || 'No project'} · ${l.title || ''}`;
-    svg += `<text class="lane" x="${PAD}" y="${top + LANE - 2}"><title>${esc(name)}</title>${esc(name.length > 30 ? `${name.slice(0, 29)}…` : name)}</text>`;
+    const label = l.project ? `${l.project} · ${l.title}` : l.title;
+    const clipped = label.length > 29 ? `${label.slice(0, 28)}…` : label;
+    svg += `<text class="lane" x="${PAD}" y="${top + LANE - 2}"><title>${esc(label)}</title>${esc(clipped)}</text>`;
     l.intervals.forEach((iv, j) => {
       const inset = iv.state === 'waiting' ? 3 : 0;
-      svg += `<rect class="tl-run ${iv.state}" data-l="${i}" data-i="${j}" x="${x(iv.start).toFixed(1)}" y="${top + inset}" width="${Math.max(2, x(iv.end) - x(iv.start)).toFixed(1)}" height="${LANE - inset * 2}" rx="2"/>`;
+      const sx = x(iv.start);
+      const sw = Math.max(3, x(iv.end) - sx);
+      svg += `<rect class="tl-run ${iv.state}" data-lane="${esc(l.id)}" data-idx="${j}" x="${sx.toFixed(1)}" y="${top + inset}" width="${sw.toFixed(1)}" height="${LANE - inset * 2}" rx="2.5"/>`;
     });
   });
-  body.innerHTML = `${svg}</svg>`;
+
+  svg += `<line data-tl-xhair class="chart-xhair" x1="${LABEL_W}" x2="${LABEL_W}" y1="0" y2="${H}" visibility="hidden"/>`;
+  svg += '</svg>';
+  body.innerHTML = svg;
 }
 
-function render() {
-  if (data && $('tl-body').offsetParent) {
-    kpis(data);
-    if (!data.lanes.length) $('tl-body').innerHTML = '<p class="muted">No agent runs in this period.</p>';
-    else lanesSvg(data);
-    loadChart($('tl-load'), data);
+function syncLaneCrosshair(ts) {
+  const xhair = $('tl-body')?.querySelector('[data-tl-xhair]');
+  if (!xhair || !laneXFn) return;
+  if (ts == null) {
+    xhair.setAttribute('visibility', 'hidden');
+    return;
   }
-  const ov = $('ov-activity');
-  if (day && ov?.offsetParent) loadChart(ov, day, { label: false });
+  const xx = laneXFn(ts).toFixed(1);
+  xhair.setAttribute('x1', xx);
+  xhair.setAttribute('x2', xx);
+  xhair.setAttribute('visibility', 'visible');
 }
 
-function tip(e) {
-  const t = $('tl-tip');
-  const r = e.target.closest?.('.tl-run');
-  if (!r || !data) return t.classList.add('hidden');
-  const lane = data.lanes[r.dataset.l];
-  const iv = lane.intervals[r.dataset.i];
-  t.innerHTML = `<b>${esc(lane.title)}</b><br>${esc(lane.project || 'No project')}<br>${LABEL[iv.state]} · ${dur(iv.end - iv.start)}<br>${new Date(iv.start).toLocaleString()}`;
-  t.classList.remove('hidden');
+function renderAgentsTab() {
+  const d = cache[agentsRange];
+  if (!d || !$('tl-body')?.offsetParent) return;
+  renderKpis(d);
+  renderLanes(d);
+  renderInteractiveChart($('tl-load'), {
+    from: d.from,
+    to: d.to,
+    leftMax: 100,
+    leftUnit: '%',
+    leftPad: LABEL_W,
+    rightPad: 28,
+    leftLabel: 'Load',
+    ariaLabel: 'CPU, RAM and agent concurrency',
+    series: buildLoadSeries(d),
+    onHoverTime: syncLaneCrosshair,
+  });
+}
+
+function renderAll() {
+  syncOverviewControls();
+  if (getActiveTab() === 'overview') renderOverviewActivity();
+  if (getActiveTab() === 'agents') renderAgentsTab();
+}
+
+function showLaneTip(e) {
+  const tip = $('tl-tip');
+  const rect = e.target.closest?.('.tl-run');
+  const d = cache[agentsRange];
+  if (!rect || !d) return tip?.classList.add('hidden');
+  const lane = d.lanes.find((l) => l.id === rect.dataset.lane);
+  const iv = lane?.intervals[Number(rect.dataset.idx)];
+  if (!lane || !iv) return tip?.classList.add('hidden');
+  tip.innerHTML = `<div class="ct-time">${esc(STATE_LABEL[iv.state] || iv.state)} · ${fmtDur(iv.end - iv.start)}</div>
+    <div style="font-weight:600;margin-bottom:2px">${esc(lane.title)}</div>
+    ${lane.project ? `<div class="muted small">${esc(lane.project)}</div>` : ''}
+    <div class="faint small mono" style="margin-top:3px">${esc(fmtDateTime(iv.start))}</div>`;
+  tip.classList.remove('hidden');
   const host = $('timeline').getBoundingClientRect();
-  t.style.left = `${Math.max(4, Math.min(e.clientX - host.left + 12, host.width - 270))}px`;
-  t.style.top = `${e.clientY - host.top + 14}px`;
+  tip.style.left = `${Math.max(6, Math.min(e.clientX - host.left + 12, host.width - 260))}px`;
+  tip.style.top = `${Math.max(6, e.clientY - host.top + 14)}px`;
 }
 
-async function get(r) {
+async function fetchRange(r) {
   const res = await fetch(`/api/timeline?range=${r}`);
   if (!res.ok) throw new Error(String(res.status));
-  return res.json();
+  cache[r] = await res.json();
+  return cache[r];
 }
 
 async function refresh() {
   if (document.hidden) return;
+  const needed = new Set([agentsRange, getPrefs().overviewRange]);
   try {
-    data = await get(range);
-    day = range === '24h' ? data : await get('24h');
-    render();
+    await Promise.all([...needed].map(fetchRange));
+    renderAll();
   } catch {
-    $('tl-body').innerHTML = '<p class="muted">Timeline unavailable.</p>';
+    if ($('tl-body') && !cache[agentsRange]) $('tl-body').innerHTML = '<div class="empty">Timeline unavailable</div>';
   }
 }
 
+function setStateFilter(next) {
+  stateFilter = next;
+  for (const b of document.querySelectorAll('#tl-state-filter button')) {
+    b.classList.toggle('active', b.dataset.state === next);
+  }
+  renderAgentsTab();
+}
+
+// Event wiring
 document.querySelectorAll('.tl-range').forEach((b) => b.addEventListener('click', () => {
-  range = b.dataset.range;
+  agentsRange = b.dataset.range;
   document.querySelectorAll('.tl-range').forEach((o) => o.classList.toggle('active', o === b));
+  if (cache[agentsRange]) renderAgentsTab();
   refresh();
 }));
-$('tl-body').addEventListener('pointermove', tip);
-$('tl-body').addEventListener('pointerleave', () => $('tl-tip').classList.add('hidden'));
-$('tl-body').addEventListener('click', tip);
 
-// Charts are drawn at their real pixel size, so redraw when a card resizes or a tab is shown.
+$('tl-state-filter')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-state]');
+  if (b) setStateFilter(b.dataset.state);
+});
+
+$('tl-stats')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-kpi-filter]');
+  if (!b) return;
+  const target = b.dataset.kpiFilter;
+  setStateFilter(stateFilter === target ? 'all' : target);
+});
+
+$('tl-search')?.addEventListener('input', (e) => {
+  searchQuery = e.target.value;
+  renderAgentsTab();
+});
+
+$('tl-body')?.addEventListener('pointermove', showLaneTip);
+$('tl-body')?.addEventListener('pointerleave', () => $('tl-tip')?.classList.add('hidden'));
+$('tl-body')?.addEventListener('click', showLaneTip);
+
+$('ov-series-toggles')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-series]');
+  if (!b) return;
+  const key = b.dataset.series;
+  setOverviewSeries(key, !getPrefs().overviewSeries[key]);
+});
+
+$('ov-act-range')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-range]');
+  if (!b) return;
+  setPref('overviewRange', b.dataset.range);
+  if (!cache[b.dataset.range]) refresh();
+});
+
 let raf = 0;
-const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); };
-const ro = new ResizeObserver(redraw);
-for (const id of ['tl-body', 'tl-load', 'ov-activity']) if ($(id)) ro.observe($(id));
+const scheduleRedraw = () => {
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(renderAll);
+};
+const ro = new ResizeObserver(scheduleRedraw);
+for (const id of ['tl-body', 'tl-load', 'ov-activity']) {
+  const el = $(id);
+  if (el) ro.observe(el);
+}
+
+subscribePrefs((_, key) => {
+  if (key === 'overviewSeries' || key === 'overviewRange' || key === 'widgets' || key === 'reset') {
+    if (!cache[getPrefs().overviewRange]) refresh();
+    else scheduleRedraw();
+  }
+});
+
+window.addEventListener('apm:tab', scheduleRedraw);
+window.addEventListener('apm:widgets', scheduleRedraw);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 refresh();
 setInterval(refresh, 60_000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
