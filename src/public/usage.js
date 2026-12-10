@@ -61,9 +61,11 @@ export function renderUsage(u = latest) {
     body.innerHTML = `<div class="empty">${u.refreshing ? 'Scanning logs…' : 'No usage data'}</div>`;
     return;
   }
-  $('usage-meta').textContent = `${u.projects.length} projects · ${fmtClock(u.updatedAt)}`;
+  const meta = $('usage-meta');
+  meta.textContent = `${u.projects.length} projects · ${fmtClock(u.updatedAt)}`;
+  meta.title = u.source || '';
   if (!u.projects.length) {
-    body.innerHTML = '<div class="empty">No Claude or Codex usage in the last 30d</div>';
+    body.innerHTML = '<div class="empty">No usage in the last 30d</div>';
     return;
   }
 

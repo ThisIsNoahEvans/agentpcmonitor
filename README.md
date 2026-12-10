@@ -15,7 +15,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **System:** CPU (overall and per-thread), RAM and swap, NVIDIA GPU, thermal sensors, disk and network I/O, top processes.
 - **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
-- **Usage by project:** Claude and Codex tokens per T3 project for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads Claude session logs (`<claude home>/projects/**/*.jsonl`) and Codex rollouts (`<codex home>/sessions/**/*.jsonl`), and maps their working directories to a T3 project, worktrees included. Other providers are not counted yet. Cost is shown only if you set `USAGE_COST_PER_MTOK`.
+- **Usage by project:** per-project tokens across Claude, Codex, Antigravity, OpenCode and Cursor for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads each supported provider's local session logs and maps their working directories to a T3 project, worktrees included. See [Usage sources and limitations](#usage-sources-and-limitations). Cost is shown only if you set `USAGE_COST_PER_MTOK`.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
 - **Docker:** container counts, health and `docker system df`.
@@ -100,7 +100,7 @@ Every 5 minutes the monitor samples each disk's usage and each AI limit window's
 
 ## Usage budgets
 
-Optional, set in `.env`. Values are tokens (input + output + cache writes; cache reads excluded) and accept `k`/`m`/`b` suffixes. A budget alert fires once when passed, and again only after usage drops back under 90% of it. It uses the "AI limits" notification category.
+Optional, set in `.env`. Values are tokens (input + output + cache writes; cache reads excluded) and accept `k`/`m`/`b` suffixes. A budget alert fires once when passed, and again only after usage drops back under 90% of it. It uses the "AI limits" notification category and counts all supported providers below.
 
 ```
 USAGE_BUDGET_DAILY=20m            # all projects, today
@@ -108,6 +108,19 @@ USAGE_BUDGET_WEEKLY=100m          # all projects, last 7 days
 USAGE_BUDGET_PROJECTS=Vellum=5m   # per project, daily; comma separated; matches the T3 project title
 USAGE_COST_PER_MTOK=3,15,0.3,3.75 # optional $/Mtok: input,output,cache read,cache write
 ```
+
+### Usage sources and limitations
+
+T3 Code's own `statev2.sqlite` only keeps a context-window snapshot per thread rather than cumulative token totals, so the usage collector reads each enabled provider's local session logs directly and deduplicates records across scans and resumed sessions:
+
+| Provider | Local source | Deduplication / accounting | Limitations |
+| --- | --- | --- | --- |
+| **Claude** (`claudeAgent`) | `<claude home>/projects/**/*.jsonl` | Per-message records keyed by message ID (last streamed entry wins); `input_tokens` excludes cache reads. | None beyond missing/deleted JSONL logs. |
+| **Codex** (`codex`) | `<codex home>/sessions/**/*.jsonl` | Cumulative `token_count` events converted to per-event deltas (`cached_input_tokens` subtracted from `input_tokens`); resets handled cleanly. | Only sessions writing rollout JSONL files under `$CODEX_HOME/sessions` are counted. |
+| **Antigravity** (`antigravity`) | `<T3 home>/userdata/providers/antigravity/<sha256(id)>/antigravity-acp/brain/<id>/.system_generated/logs/transcript.jsonl` (plus `~/.gemini/antigravity-cli` for standalone CLI) and `conversation_summaries.db` | Per-step model calls (`PLANNER_RESPONSE` and `CHECKPOINT` compactions) keyed by `<conversation_id>:<step_index>`; `input_tokens` excludes `cache_read_tokens`. Workspace path comes from `conversation_summaries.db` (`workspace_uris`, with parent-conversation fallback for subagents). | Conversations missing a `workspace_uris` entry fall under "Outside T3 projects"; cache writes are not recorded in local transcripts. |
+| **OpenCode** (`opencode`) | `<OPENCODE_DATA_DIR or XDG_DATA_HOME/opencode>/opencode.db` (`message` + `session` tables) | Per-assistant-message totals keyed by message ID; `reasoning` tokens are added to `output` (separate from `output` in OpenCode's schema). Child subagent sessions store their own messages without rolling into parent messages. | Local models (e.g. Ollama) run through OpenCode are also counted in token totals, and `USAGE_COST_PER_MTOK` applies uniformly if set. |
+| **Cursor** (`cursor`) | `<CURSOR_HOME or ~/.cursor>/projects/*/sdk-agent-store/*/index.db` (`runs` + `agents` tables) | Per-run `usage_json` keyed by `run_id`; `cacheReadTokens` is subtracted from `inputTokens` and `reasoningTokens` is already inside `outputTokens`. Attributed via `agents.workspace_ref`. | Only completed Cursor Agent SDK runs with `usage_json` are counted; in-flight or errored runs without `usage_json` and plain Cursor IDE chats are not counted. |
+| **Other T3 drivers** (`fx`, `kiro`, `muse`, `pi`, etc.) | Not counted | — | Not verified or no reliable local per-session token log format is available. |
 
 ## Storage hygiene service
 
