@@ -54,9 +54,16 @@ export function toAccount(id, inst) {
     acc.kind = 'antigravity';
     acc.hash = createHash('sha256').update(id).digest('hex');
     acc.usageHome = path.join(AG_BASE, acc.hash, 'usage-home');
+    acc.acpDir = path.join(AG_BASE, acc.hash, 'antigravity-acp');
     acc.binaryPath = expandHome(inst.config?.binaryPath) || null;
   } else {
     acc.kind = 't3'; // usage only via T3 Code's own cache (e.g. Cursor/Grok)
+    if (driver === 'cursor') {
+      acc.homeDir = home || expandHome(process.env.CURSOR_HOME) || path.join(HOME, '.cursor');
+    } else if (driver === 'opencode') {
+      const xdgData = expandHome(process.env.XDG_DATA_HOME) || path.join(HOME, '.local', 'share');
+      acc.dataDir = home || expandHome(process.env.OPENCODE_DATA_DIR) || path.join(xdgData, 'opencode');
+    }
   }
   return acc;
 }

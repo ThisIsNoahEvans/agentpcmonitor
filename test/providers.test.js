@@ -21,6 +21,7 @@ test('maps Antigravity instances to sha256(instanceId) dirs', () => {
   const hash = createHash('sha256').update('antigravity_5_ex').digest('hex');
   assert.equal(a.hash, hash);
   assert.ok(a.usageHome.endsWith(path.join('providers', 'antigravity', hash, 'usage-home')));
+  assert.ok(a.acpDir.endsWith(path.join('providers', 'antigravity', hash, 'antigravity-acp')));
 });
 
 test('unknown drivers read usage from the T3 cache', () => {
@@ -28,6 +29,11 @@ test('unknown drivers read usage from the T3 cache', () => {
   assert.equal(a.kind, 't3');
   assert.equal(a.provider, 'Cursor');
   assert.equal(a.color, null);
+  assert.equal(a.homeDir, path.join(HOME, '.cursor'));
+  const oc = toAccount('opencode', { driver: 'opencode', config: { homePath: '~/custom-opencode' } });
+  assert.equal(oc.kind, 't3');
+  assert.equal(oc.provider, 'OpenCode');
+  assert.equal(oc.dataDir, path.join(HOME, 'custom-opencode'));
   assert.equal(toAccount('codex', { driver: 'codex' }).label, 'Codex');
   assert.equal(toAccount('my_thing', { driver: 'newdriver' }).provider, 'Newdriver');
 });
