@@ -62,34 +62,40 @@ function clampPct(v) {
   return Math.max(0, Math.min(100, Math.round(Number(v))));
 }
 
-// T3 Code already polls Claude/Codex usage and caches it per provider instance, so
+// T3 Code already polls provider usage and caches it per provider instance, so
 // read that first: it costs no request against the throttled usage endpoint.
 const T3_CACHE_DIR = path.join(HOME, '.t3', 'caches');
 const T3_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+export function parseT3Usage(d, acc, now = Date.now()) {
+  const ul = d?.usageLimits;
+  if (!ul?.checkedAt || now - Date.parse(ul.checkedAt) > T3_CACHE_MAX_AGE_MS) return null;
+  if (d.auth?.status === 'unauthenticated') return null;
+  let wins = ul.windows || [];
+  // Antigravity also reports "3p-*" (Claude and GPT) windows of the same kinds; we show Gemini's.
+  if (acc.kind === 'antigravity') wins = wins.filter((w) => w.id?.startsWith('gemini-'));
+  const win = (kind) => wins.find((w) => w.kind === kind);
+  // Generic providers (Cursor etc.) may only expose monthly windows: use the first two.
+  const s = win('session') || (acc.kind === 't3' ? wins[0] : null) || {};
+  const w = win('weekly') || (acc.kind === 't3' ? wins.find((x) => x !== s) : null) || {};
+  const sessionUsedPct = clampPct(s.usedPercent);
+  const weeklyUsedPct = clampPct(w.usedPercent);
+  if (sessionUsedPct == null && weeklyUsedPct == null) return null;
+  return {
+    plan: acc.kind === 'antigravity' ? 'Gemini' : d.auth?.type || null,
+    limitReached: sessionUsedPct === 100 || weeklyUsedPct === 100,
+    sessionUsedPct,
+    sessionResetsAt: s.resetsAt || null,
+    weeklyUsedPct,
+    weeklyResetsAt: w.resetsAt || null,
+    ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
+    ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
+    ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null } : {}),
+  };
+}
+
 async function readT3UsageCache(acc) {
   try {
-    const d = JSON.parse(await fs.readFile(path.join(T3_CACHE_DIR, `${acc.id}.json`), 'utf8'));
-    const ul = d?.usageLimits;
-    if (!ul?.checkedAt || Date.now() - Date.parse(ul.checkedAt) > T3_CACHE_MAX_AGE_MS) return null;
-    const wins = ul.windows || [];
-    const win = (kind) => wins.find((w) => w.kind === kind);
-    // Generic providers (Cursor etc.) may only expose monthly windows: use the first two.
-    const s = win('session') || (acc.kind === 't3' ? wins[0] : null) || {};
-    const w = win('weekly') || (acc.kind === 't3' ? wins.find((x) => x !== s) : null) || {};
-    const sessionUsedPct = clampPct(s.usedPercent);
-    const weeklyUsedPct = clampPct(w.usedPercent);
-    if (sessionUsedPct == null && weeklyUsedPct == null) return null;
-    return {
-      plan: d.auth?.type || null,
-      limitReached: sessionUsedPct === 100 || weeklyUsedPct === 100,
-      sessionUsedPct,
-      sessionResetsAt: s.resetsAt || null,
-      weeklyUsedPct,
-      weeklyResetsAt: w.resetsAt || null,
-      ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
-      ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
-      ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null } : {}),
-    };
+    return parseT3Usage(JSON.parse(await fs.readFile(path.join(T3_CACHE_DIR, `${acc.id}.json`), 'utf8')), acc);
   } catch {
     return null;
   }
@@ -254,7 +260,7 @@ async function pollAccount(acc) {
 
   const prev = accountState.get(acc.id);
   const bo = backoff.get(acc.id);
-  const cached = ['claude', 'codex', 't3'].includes(acc.kind) ? await readT3UsageCache(acc) : null;
+  const cached = await readT3UsageCache(acc);
   if (!cached && bo && Date.now() < bo.nextAt) return; // still backing off after a 429
   try {
     let metrics;
