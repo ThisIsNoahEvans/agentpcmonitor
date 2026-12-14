@@ -1,0 +1,295 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T23:56:29.015849+00:00",
+  "title": "Design System: Agent PC Monitor",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal blue",
+        "canonical": "#1a4be0",
+        "tonalRamp": [
+          "oklch(15% 0.069 264)",
+          "oklch(27% 0.15 264)",
+          "oklch(39% 0.207 264)",
+          "oklch(51% 0.23 264)",
+          "oklch(63% 0.209 264)",
+          "oklch(75% 0.15 264)",
+          "oklch(87% 0.081 264)",
+          "oklch(95% 0.032 264)"
+        ]
+      },
+      "accent-bg": {
+        "role": "primary",
+        "displayName": "Selection blue",
+        "canonical": "#eaf0ff",
+        "tonalRamp": [
+          "oklch(15% 0.069 264)",
+          "oklch(27% 0.15 264)",
+          "oklch(39% 0.207 264)",
+          "oklch(51% 0.23 264)",
+          "oklch(63% 0.209 264)",
+          "oklch(75% 0.15 264)",
+          "oklch(87% 0.081 264)",
+          "oklch(95% 0.032 264)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.0 0)",
+          "oklch(27% 0.0 0)",
+          "oklch(39% 0.0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0.0 0)",
+          "oklch(75% 0.0 0)",
+          "oklch(87% 0.0 0)",
+          "oklch(95% 0.0 0)"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Control grey",
+        "canonical": "#f1f4f9",
+        "tonalRamp": [
+          "oklch(15% 0.008 257)",
+          "oklch(27% 0.017 257)",
+          "oklch(39% 0.023 257)",
+          "oklch(51% 0.026 257)",
+          "oklch(63% 0.024 257)",
+          "oklch(75% 0.017 257)",
+          "oklch(87% 0.009 257)",
+          "oklch(95% 0.004 257)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#151921",
+        "tonalRamp": [
+          "oklch(15% 0.011 256)",
+          "oklch(27% 0.023 256)",
+          "oklch(39% 0.032 256)",
+          "oklch(51% 0.035 256)",
+          "oklch(63% 0.032 256)",
+          "oklch(75% 0.023 256)",
+          "oklch(87% 0.012 256)",
+          "oklch(95% 0.005 256)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Slate",
+        "canonical": "#596577",
+        "tonalRamp": [
+          "oklch(15% 0.012 256)",
+          "oklch(27% 0.026 256)",
+          "oklch(39% 0.036 256)",
+          "oklch(51% 0.04 256)",
+          "oklch(63% 0.036 256)",
+          "oklch(75% 0.026 256)",
+          "oklch(87% 0.014 256)",
+          "oklch(95% 0.006 256)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Divider",
+        "canonical": "#dfe3e9",
+        "tonalRamp": [
+          "oklch(15% 0.007 256)",
+          "oklch(27% 0.016 256)",
+          "oklch(39% 0.023 256)",
+          "oklch(51% 0.025 256)",
+          "oklch(63% 0.023 256)",
+          "oklch(75% 0.016 256)",
+          "oklch(87% 0.009 256)",
+          "oklch(95% 0.004 256)"
+        ]
+      },
+      "ok": {
+        "role": "secondary",
+        "displayName": "Online green",
+        "canonical": "#047454",
+        "tonalRamp": [
+          "oklch(15% 0.039 162)",
+          "oklch(27% 0.085 162)",
+          "oklch(39% 0.117 162)",
+          "oklch(51% 0.13 162)",
+          "oklch(63% 0.118 162)",
+          "oklch(75% 0.085 162)",
+          "oklch(87% 0.045 162)",
+          "oklch(95% 0.018 162)"
+        ]
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Warning amber",
+        "canonical": "#a35205",
+        "tonalRamp": [
+          "oklch(15% 0.042 56)",
+          "oklch(27% 0.091 56)",
+          "oklch(39% 0.126 56)",
+          "oklch(51% 0.14 56)",
+          "oklch(63% 0.127 56)",
+          "oklch(75% 0.091 56)",
+          "oklch(87% 0.049 56)",
+          "oklch(95% 0.02 56)"
+        ]
+      },
+      "bad": {
+        "role": "secondary",
+        "displayName": "Critical red",
+        "canonical": "#b51d26",
+        "tonalRamp": [
+          "oklch(15% 0.057 25)",
+          "oklch(27% 0.124 25)",
+          "oklch(39% 0.171 25)",
+          "oklch(51% 0.19 25)",
+          "oklch(63% 0.173 25)",
+          "oklch(75% 0.124 25)",
+          "oklch(87% 0.066 25)",
+          "oklch(95% 0.027 25)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "summary": {
+        "displayName": "Summary",
+        "purpose": "Fleet totals"
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Selected hostname"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Labels and lists"
+      },
+      "meter": {
+        "displayName": "Meter",
+        "purpose": "Resource percentages"
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 12px 32px rgba(15, 23, 42, 0.14)",
+        "purpose": "Floating controls"
+      }
+    ],
+    "motion": [
+      {
+        "name": "meter",
+        "value": "width .35s ease-out",
+        "purpose": "Update readings when motion is allowed"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow-columns",
+        "value": "1050px"
+      },
+      {
+        "name": "stacked-pcs",
+        "value": "850px"
+      },
+      {
+        "name": "bottom-nav",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Open overview button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Local action",
+      "html": "<button class=\"ds-button\">Open overview</button>",
+      "css": ".ds-button{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:var(--surface-2,#f1f4f9);color:var(--text,#151921);}.ds-button:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-button:disabled{opacity:.45}.ds-button:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-button:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Save button",
+      "kind": "button",
+      "refersTo": "primary",
+      "description": "Local action",
+      "html": "<button class=\"ds-primary\">Save</button>",
+      "css": ".ds-primary{font:650 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:var(--accent,#1a4be0);color:var(--surface,#ffffff);}.ds-primary:hover:not(:disabled){filter:brightness(1.08)}.ds-primary:disabled{opacity:.45}.ds-primary:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-primary:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Cancel button",
+      "kind": "button",
+      "refersTo": "ghost",
+      "description": "Local action",
+      "html": "<button class=\"ds-ghost\">Cancel</button>",
+      "css": ".ds-ghost{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:transparent;color:var(--text,#151921);}.ds-ghost:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-ghost:disabled{opacity:.45}.ds-ghost:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-ghost:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Remove button",
+      "kind": "button",
+      "refersTo": "danger",
+      "description": "Local action",
+      "html": "<button class=\"ds-danger\">Remove</button>",
+      "css": ".ds-danger{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:rgba(220,38,38,.11);color:var(--bad,#b51d26);}.ds-danger:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-danger:disabled{opacity:.45}.ds-danger:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-danger:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Selected tab",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Fleet navigation",
+      "html": "<button class=\"ds-tab\" aria-current=\"page\">All PCs</button>",
+      "css": ".ds-tab{font:600 .88rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:8px 9px;min-height:42px;border:none;border-radius:5px;background:var(--accent-bg,#eaf0ff);color:var(--accent,#1a4be0);}.ds-tab:hover{cursor:pointer}.ds-tab:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-tab:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Switch",
+      "kind": "input",
+      "refersTo": "switch",
+      "description": "Toggle a preference",
+      "html": "<input class=\"ds-switch\" type=\"checkbox\" checked aria-label=\"Alerts\">",
+      "css": ".ds-switch{appearance:none;width:34px;height:20px;border-radius:99px;background:var(--muted,#596577);}.ds-switch:checked{background:var(--accent,#1a4be0);}.ds-switch:after{content:\"\";display:block;margin:2px;width:16px;height:16px;border-radius:50%;background:white}.ds-switch:checked:after{transform:translateX(14px)}.ds-switch:hover{cursor:pointer}.ds-switch:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-switch:active{transform:translateY(1px)}}"
+    },
+    {
+      "name": "Local panel",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Local metrics",
+      "html": "<section class=\"ds-card\">Storage</section>",
+      "css": ".ds-card{background:var(--surface,#ffffff);color:var(--text,#151921);border:1px solid var(--line,#dfe3e9);border-radius:7px;padding:14px;font:600 1rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif}"
+    },
+    {
+      "name": "Selected computer",
+      "kind": "button",
+      "refersTo": "row",
+      "description": "Inspect one PC",
+      "html": "<button class=\"ds-row\" aria-pressed=\"true\"><strong>ubuntu-pc</strong><span>Online</span><b>CPU 42%</b></button>",
+      "css": ".ds-row{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:84px;border:0;border-top:1px solid var(--line,#dfe3e9);font:1rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:12px 18px;color:var(--text,#151921);background:var(--accent-bg,#eaf0ff);box-shadow:inset 3px 0 var(--accent,#1a4be0);}.ds-row:hover{cursor:pointer}.ds-row span{color:var(--ok,#047454);}.ds-row b{font:500 .94rem \"Geist Mono\", ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, monospace;}.ds-row b:after{content:\"\";display:block;height:4px;margin-top:7px;background:linear-gradient(to right,var(--accent,#1a4be0) 42%,rgba(15,23,42,.18) 42%);}.ds-row:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-row:active{transform:translateY(1px)}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The status board",
+    "overview": "Read totals across the top, then scan down each resource column. The selected row appears above its threads and system readings.\n\nWhite space separates the three levels. Fine rules keep neighbouring readings aligned as numbers change.",
+    "keyCharacteristics": [
+      "Aligned percentages",
+      "Blue selection stripe",
+      "Text beside status dots"
+    ],
+    "rules": [
+      {
+        "name": "The Pressure Rule",
+        "body": "Fleet meters turn amber at 85% and red at 95% after rounding.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do show an em dash for missing measurements and 0% for measured zero.",
+      "Do label stale details “Last known system”."
+    ],
+    "donts": [
+      "Don't expose local actions on remote PCs.",
+      "Don't rely on colour alone to convey availability."
+    ]
+  }
+}

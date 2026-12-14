@@ -2,11 +2,11 @@
 
 # Agent PC Monitor
 
-A zero-dependency, self-hosted dashboard for a Linux machine that runs AI coding agents. It shows what the machine is doing and how much room is left, and it sends push notifications when an agent needs you or something breaks.
+A zero-dependency, self-hosted dashboard for Linux and Windows PCs that run AI coding agents. One Linux host serves the dashboard. It shows what the machine is doing and how much room is left, and it sends push notifications when an agent needs you or something breaks.
 
 It is built around [T3 Code](https://t3.codes): it reads T3's state to show active agents, threads and worktrees. The system metrics work without it.
 
-![Agent PC Monitor dashboard](assets/screenshot.png)
+![Local overview before the multi-PC redesign](assets/screenshot.png)
 
 *Screenshot of a live system with names, paths and addresses replaced.*
 
@@ -43,6 +43,16 @@ npm start
 Every setting is documented in [`.env.example`](.env.example).
 
 > **Security:** the server has no authentication. It binds to `127.0.0.1` by default. If you set `HOST=0.0.0.0` or expose it through a tunnel, put it behind something that authenticates, such as Cloudflare Access, or keep it on a trusted LAN. The API exposes process names, paths and hardware details.
+
+### Compare agent PCs
+
+Set `APM_SSH_PCS=windows-laptop,user@linux-builder` in the Linux monitor’s `.env` and restart the service. Use comma-separated SSH host aliases or destinations. Leave it empty for the original single-machine workflow.
+
+Each remote needs Node 22.13+ on its SSH PATH and a trusted, key-based SSH login from the monitor’s service account. Verify the host key first, then test with `ssh -o BatchMode=yes windows-laptop node -v`. Use an SSH config alias for custom ports or identity files. The monitor sends a small Node probe over standard input. No resident service or dashboard port is needed on peers. Use the account that runs T3 so it can read the local T3 database.
+
+**All PCs** opens first. Select a row to inspect CPU, RAM, system drive, uptime and T3 threads. Running and waiting count distinct threads, with pending input taking precedence. Up to 100 active threads per PC are shown. Unavailable readings show a dash or an unavailable message. If a PC stops responding, its last known system details stay dated and its activity drops out of the totals.
+
+Peers refresh about every 15 seconds while the dashboard is active. The host samples CPU over a different interval from the remote 750 ms sample. The five detailed views, history, alerts and actions apply only to the Linux host. Access to this dashboard also exposes peer hostnames, project names and active thread titles.
 
 ### Optional actions (off by default)
 
