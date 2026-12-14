@@ -1,4 +1,5 @@
 import './env.js';
+import { createFleet } from './collectors/pcs.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -45,6 +46,7 @@ const MAX_HISTORY = 90;
 const MAX_SSE_CLIENTS = 64;
 const SHUTDOWN_FORCE_MS = 5_000;
 const isolate = createIsolator();
+const fleet = createFleet(process.env.APM_SSH_PCS);
 
 const history = [];
 let latestSnapshot = null;
@@ -57,7 +59,7 @@ let sampleInFlight = null;
 let lastActiveSampleAt = 0;
 
 // Section revisions for delta SSE ticks (avoids re-serializing and re-rendering unchanged sections)
-const DELTA_SECTIONS = ['limits', 'runners', 't3', 'processes', 'storage', 'docker'];
+const DELTA_SECTIONS = ['pcs', 'limits', 'runners', 't3', 'processes', 'storage', 'docker'];
 const sectionJson = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, '']));
 const sectionRevs = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, 0]));
 let lastFilesystemsJson = '';
@@ -205,6 +207,7 @@ async function sampleOnce({ forceActive = false } = {}) {
       storage,
     };
 
+    snapshot.pcs = isolate.runSync('pcs', () => fleet(snapshot, active), []);
     try {
       forecastTracker.observe(snapshot, ts);
       snapshot.forecasts = forecastTracker.forecasts(ts);
