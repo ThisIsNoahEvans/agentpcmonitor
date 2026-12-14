@@ -2,6 +2,7 @@
 
 export const TABS = ['overview', 'ai', 'agents', 'machine', 'storage'];
 const TITLES = {
+  pcs: 'Agent PCs',
   overview: 'Overview',
   ai: 'AI',
   agents: 'Agents',
@@ -26,6 +27,7 @@ export function getActiveTab() {
 export function selectTab(name, { focus = false, persist = true, highlight = null } = {}) {
   if (!TABS.includes(name)) name = 'overview';
   current = name;
+  document.body.dataset.view = name;
 
   for (const t of desktopTabs) {
     const on = t.dataset.tab === name;
@@ -36,6 +38,7 @@ export function selectTab(name, { focus = false, persist = true, highlight = nul
   }
   for (const t of mobileTabs) {
     t.classList.toggle('active', t.dataset.tab === name);
+    t.setAttribute('aria-current', t.dataset.tab === name ? 'page' : 'false');
   }
   for (const p of panels) {
     p.classList.toggle('hidden', p.dataset.panel !== name);
@@ -73,7 +76,8 @@ for (const t of desktopTabs) {
     const next = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();
-    selectTab(desktopTabs[(next + desktopTabs.length) % desktopTabs.length].dataset.tab, { focus: true });
+    const visible = desktopTabs.filter(tab => !tab.classList.contains('hidden'));
+    selectTab(visible[(visible.indexOf(t) + next - i + visible.length) % visible.length].dataset.tab, { focus: true });
   });
 }
 
@@ -93,4 +97,18 @@ window.addEventListener('hashchange', () => {
   if (TABS.includes(h)) selectTab(h, { persist: false });
 });
 
-selectTab(location.hash.slice(1) || saved() || 'overview');
+const initial = location.hash.slice(1);
+selectTab(initial || saved() || 'overview', { persist: false });
+
+export function configurePCs(pcs) {
+  if (!pcs?.length || TABS.includes('pcs')) return;
+  TABS.push('pcs');
+  document.body.classList.add('multi');
+  for (const tab of document.querySelectorAll('[data-tab="pcs"]')) tab.classList.remove('hidden');
+  const label = document.getElementById('local-label');
+  label.textContent = pcs[0].hostname;
+  label.classList.remove('hidden');
+  if (!location.hash || location.hash === '#pcs') {
+    selectTab('pcs', { persist: false });
+  }
+}

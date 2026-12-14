@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="obsidian" data-density="comfortable">
+<html lang="en" data-theme="light" data-type="software" data-density="comfortable">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#090b0f">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,10 +12,14 @@
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="Compare agent PCs, inspect T3 threads and check system capacity.">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=20">
+  <link rel="stylesheet" href="/style.css?v=21">
 </head>
 <body>
+  <a class="skip" href="#content">Skip to dashboard</a>
   <div class="shell">
     <aside class="rail" aria-label="Primary navigation">
       <button id="btn-host-info" class="brand" type="button" title="System details">
@@ -35,6 +39,8 @@
       </button>
 
       <nav class="nav" role="tablist" aria-label="Sections" aria-orientation="vertical">
+        <button class="tab hidden" role="tab" data-tab="pcs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="11" rx="2"/><path d="M9 14v4m-4 0h7m8-10h2v12H11"/></svg><span class="tab-label">All PCs</span><span class="nav-meta" id="pc-count"></span></button>
+        <span class="local-label hidden" id="local-label"></span>
         <button class="tab" role="tab" data-tab="overview">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
           <span class="tab-label">Overview</span>
@@ -90,7 +96,7 @@
     <div class="workspace">
       <header class="topbar">
         <div class="topbar-left">
-          <button id="btn-mobile-host" class="mobile-brand" type="button">
+          <button aria-label="Local system details" id="btn-mobile-host" class="mobile-brand" type="button">
             <span class="logo sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 15.5L9.5 6l4.5 7.5L16.5 9 20 15.5"/><circle cx="19.5" cy="6.5" r="2"/></svg></span>
           </button>
           <h1 id="view-title" class="view-title">Overview</h1>
@@ -107,7 +113,12 @@
         </div>
       </header>
 
-      <main class="content">
+      <main class="content" id="content" tabindex="-1">
+        <section class="panel fleet hidden" id="tab-pcs" role="tabpanel" data-panel="pcs" data-enter>
+          <div class="pc-summary" id="pc-summary"></div>
+          <div class="pc-list" id="pc-list" aria-label="Select a PC"></div>
+          <div id="pc-detail"></div>
+        </section>
         <!-- OVERVIEW -->
         <section class="panel ov" id="tab-overview" role="tabpanel" data-panel="overview">
           <section class="hero" id="hero-grid">
@@ -436,6 +447,7 @@
 
     <!-- Mobile Bottom Tab Bar -->
     <nav class="mobile-nav" aria-label="Mobile navigation">
+      <button class="mtab hidden" data-tab="pcs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="11" rx="2"/><path d="M9 14v4m-4 0h7m8-10h2v12H11"/></svg><span>PCs</span></button>
       <button class="mtab" data-tab="overview"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Overview</span><i class="tdot"></i></button>
       <button class="mtab" data-tab="ai"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg><span>AI</span><i class="tdot"></i></button>
       <button class="mtab" data-tab="agents"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Agents</span><i class="tdot"></i></button>
@@ -588,15 +600,15 @@
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
-  <script type="module" src="/app.js?v=20"></script>
-  <script type="module" src="/alerts.js?v=20"></script>
-  <script type="module" src="/forecast.js?v=20"></script>
-  <script type="module" src="/worktrees.js?v=20"></script>
-  <script type="module" src="/timeline.js?v=20"></script>
-  <script type="module" src="/history.js?v=20"></script>
-  <script type="module" src="/actions.js?v=20"></script>
-  <script type="module" src="/usage.js?v=20"></script>
-  <script type="module" src="/tabs.js?v=20"></script>
-  <script type="module" src="/customize.js?v=20"></script>
+  <script type="module" src="/app.js"></script>
+  <script type="module" src="/alerts.js"></script>
+  <script type="module" src="/forecast.js"></script>
+  <script type="module" src="/worktrees.js"></script>
+  <script type="module" src="/timeline.js"></script>
+  <script type="module" src="/history.js"></script>
+  <script type="module" src="/actions.js"></script>
+  <script type="module" src="/usage.js"></script>
+  <script type="module" src="/tabs.js"></script>
+  <script type="module" src="/customize.js"></script>
 </body>
 </html>

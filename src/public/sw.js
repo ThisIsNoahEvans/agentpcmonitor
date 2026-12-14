@@ -1,6 +1,6 @@
-const CACHE = 'apm-shell-v6';
+const CACHE = 'apm-shell-v7';
 const ASSETS = new Set([
-  '/style.css', '/app.js', '/fmt.js', '/prefs.js', '/charts.js', '/alerts.js',
+  '/pcs.js', '/mona-sans.woff2', '/geist-mono.woff2', '/style.css', '/app.js', '/fmt.js', '/prefs.js', '/charts.js', '/alerts.js',
   '/worktrees.js', '/timeline.js', '/history.js', '/forecast.js', '/actions.js',
   '/usage.js', '/tabs.js', '/customize.js', '/icon.svg',
 ]);

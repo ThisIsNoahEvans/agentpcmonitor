@@ -14,7 +14,7 @@ export const OVERVIEW_WIDGETS = [
 ];
 
 export const DEFAULT_PREFS = {
-  theme: 'obsidian',        // 'obsidian' | 'slate' | 'light' | 'system'
+  theme: 'light',        // 'obsidian' | 'slate' | 'light' | 'system'
   density: 'comfortable',   // 'comfortable' | 'compact'
   tempUnit: 'C',            // 'C' | 'F'
   limitsMode: 'left',       // 'left' (headroom) | 'used'
@@ -40,7 +40,7 @@ export const DEFAULT_PREFS = {
 const THEME_COLORS = {
   obsidian: '#090b0f',
   slate: '#0b101b',
-  light: '#f4f6fa',
+  light: '#ffffff',
 };
 
 const listeners = new Set();

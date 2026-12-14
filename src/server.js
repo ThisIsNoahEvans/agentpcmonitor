@@ -317,6 +317,7 @@ function scheduleNextPoll(delayMs) {
 /* ---------- Pre-compressed, ETag-cached static assets ---------- */
 
 const MIME = {
+  '.woff2': 'font/woff2',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -331,6 +332,9 @@ const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.svg', '.json', '.webmani
 const STATIC_FILES = new Map([
   ['/', path.join(PUBLIC_DIR, 'index.html')],
   ['/style.css', path.join(PUBLIC_DIR, 'style.css')],
+  ['/pcs.js', path.join(PUBLIC_DIR, 'pcs.js')],
+  ['/mona-sans.woff2', path.join(PUBLIC_DIR, 'mona-sans.woff2')],
+  ['/geist-mono.woff2', path.join(PUBLIC_DIR, 'geist-mono.woff2')],
   ['/app.js', path.join(PUBLIC_DIR, 'app.js')],
   ['/fmt.js', path.join(PUBLIC_DIR, 'fmt.js')],
   ['/prefs.js', path.join(PUBLIC_DIR, 'prefs.js')],
