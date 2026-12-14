@@ -8,7 +8,8 @@ import {
 } from './fmt.js';
 import { getForecasts } from './forecast.js';
 import { getPrefs, OVERVIEW_WIDGETS, setPref, subscribePrefs, toggleHideAccount, togglePinAccount } from './prefs.js';
-import { getActiveTab } from './tabs.js';
+import { renderPCs } from './pcs.js';
+import { configurePCs, getActiveTab } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1094,6 +1095,7 @@ function renderNow() {
   lastTimeBucket = timeBucket;
 
   renderNavAndAttention(s);
+  if (getActiveTab() === 'pcs') renderPCs(s.pcs);
   renderHero(s);
   renderSensors(s);
   renderLimits(s.limits, timeTick);
@@ -1116,6 +1118,7 @@ function forceRenderAll() {
 
 function applyFullState(snapshot, hist, nextRevs) {
   snap = snapshot;
+  configurePCs(snap.pcs);
   if (hist) history = hist;
   if (nextRevs) {
     revs = { ...revs, ...nextRevs };
@@ -1146,6 +1149,7 @@ function applyDeltaTick(d) {
   snap = {
     ...snap,
     ts: d.ts,
+    pcs: d.pcs ?? snap.pcs,
     system: d.system || snap.system,
     hardware: d.hardware || snap.hardware,
     limits: d.limits ?? snap.limits,

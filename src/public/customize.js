@@ -189,6 +189,7 @@ function buildCommands() {
   const add = (label, cat, run, keywords = '') => items.push({ label, cat, run, keywords: `${label} ${cat} ${keywords}`.toLowerCase() });
 
   // Views
+  if (TABS.includes('pcs')) add('All PCs', 'View · 6', () => selectTab('pcs'), 'compare computers');
   add('Overview', 'View · 1', () => selectTab('overview'), 'home dashboard');
   add('AI Accounts & Usage', 'View · 2', () => selectTab('ai'), 'limits tokens projects');
   add('Agents & Timeline', 'View · 3', () => selectTab('agents'), 't3code threads runs');
@@ -303,7 +304,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '/') {
     e.preventDefault();
     openCmdPalette();
-  } else if (e.key >= '1' && e.key <= '5') {
+  } else if (e.key >= '1' && e.key <= String(TABS.length)) {
     selectTab(TABS[Number(e.key) - 1]);
   } else if (e.key.toLowerCase() === 'p') {
     togglePause();
