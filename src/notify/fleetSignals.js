@@ -40,7 +40,7 @@ export function stateClass(state) {
   return 'other';
 }
 
-export const pcName = (pc) => clip(pc?.hostname || pc?.id || 'Unknown PC', 60);
+export const pcName = (pc) => clip(pc?.name || pc?.label || pc?.hostname || pc?.id || 'Unknown PC', 60);
 
 // The per-PC `extensions.agents` object written by src/fleet/agents.js collect().
 // Anything malformed counts as absent, so one bad companion cannot break the page.
@@ -109,27 +109,67 @@ function fromLevel(raw, via, text) {
 
 const pctText = (p) => `${Math.round(p)}%`;
 
+// What the probes send (src/collectors/pcProbe.js):
+//   Linux   memory.pressure = { someAvg10Pct, fullAvg10Pct }   (PSI stall percentages)
+//   macOS   memory.pressure = { freePct }                       (memory_pressure free %)
+//   Windows memory.pressure = null                               (falls back to memory use)
+// A plain level string (or { level | state }) is accepted too.
 export function memoryReading(pc) {
   const m = pc?.memory;
   if (!m || typeof m !== 'object') return null;
-  const p = m.pressure && typeof m.pressure === 'object' ? m.pressure.level ?? m.pressure.state : m.pressure;
-  const level = typeof p === 'string' ? fromLevel(p, 'pressure', `memory pressure ${p.toLowerCase()}`) : null;
+  const p = m.pressure;
+  if (p && typeof p === 'object') {
+    const some = Number(p.someAvg10Pct);
+    const full = Number(p.fullAvg10Pct);
+    if (Number.isFinite(some)) {
+      const f = Number.isFinite(full) ? full : 0;
+      return {
+        via: 'psi', value: some,
+        text: `Memory stalls ${pctText(some)} of the last 10 s${Number.isFinite(full) ? `, fully stalled ${pctText(full)}` : ''}`,
+        raise: { warn: some >= 20 || f >= 5, critical: some >= 40 || f >= 15 },
+        clear: { warn: some < 12 && f < 3, critical: some < 30 && f < 10 },
+      };
+    }
+    const free = Number(p.freePct);
+    if (Number.isFinite(free)) {
+      return {
+        via: 'free', value: free, text: `${pctText(free)} of memory free`,
+        raise: { warn: free <= 15, critical: free <= 8 },
+        clear: { warn: free > 20, critical: free > 12 },
+      };
+    }
+  }
+  const named = typeof p === 'string' ? p : p && typeof p === 'object' ? p.level ?? p.state : null;
+  const level = typeof named === 'string' ? fromLevel(named, 'pressure', `Memory pressure ${named.toLowerCase()}`) : null;
   if (level) return level;
   const pct = m.total > 0 && Number.isFinite(m.used) ? (100 * m.used) / m.total : NaN;
   return numeric(pct, { warn: 92, critical: 97, warnClear: 85, criticalClear: 94 }, 'usage', `${pctText(pct)} of memory in use`);
 }
 
+// Linux and Windows send thermal.sensors = [{ name, tempC }]; macOS sends
+// thermal.speedLimitPct (100 = not throttled). A level string or number is accepted too.
+const TEMP = { warn: 90, critical: 100, warnClear: 82, criticalClear: 95 };
+
 export function thermalReading(pc) {
   const t = pc?.thermal;
   if (t == null) return null;
-  if (typeof t === 'string') return fromLevel(t, 'state', `thermal state ${t.toLowerCase()}`);
-  if (typeof t === 'number') return numeric(t, { warn: 90, critical: 100, warnClear: 82, criticalClear: 95 }, 'temperature', `${Math.round(t)}°C`);
-  if (typeof t === 'object') {
-    const byState = typeof t.state === 'string' ? fromLevel(t.state, 'state', `thermal state ${t.state.toLowerCase()}`) : null;
-    if (byState) return byState;
-    const c = Number(t.tempC ?? t.temp);
-    return numeric(c, { warn: 90, critical: 100, warnClear: 82, criticalClear: 95 }, 'temperature', `${Math.round(c)}°C`);
+  if (typeof t === 'string') return fromLevel(t, 'state', `Thermal state ${t.toLowerCase()}`);
+  if (typeof t === 'number') return numeric(t, TEMP, 'temperature', `${Math.round(t)}°C`);
+  if (typeof t !== 'object') return null;
+  const limit = Number(t.speedLimitPct);
+  if (t.speedLimitPct != null && Number.isFinite(limit)) {
+    return {
+      via: 'speed-limit', value: limit, text: `CPU speed limited to ${pctText(limit)}`,
+      raise: { warn: limit <= 80, critical: limit <= 50 },
+      clear: { warn: limit > 90, critical: limit > 60 },
+    };
   }
+  const sensors = (Array.isArray(t.sensors) ? t.sensors : []).filter((s) => Number.isFinite(s?.tempC) && s.tempC > -30 && s.tempC < 150);
+  if (sensors.length) {
+    const hottest = sensors.reduce((a, b) => (b.tempC > a.tempC ? b : a));
+    return numeric(hottest.tempC, TEMP, 'temperature', `${Math.round(hottest.tempC)}°C${hottest.name ? ` (${clip(hottest.name, 30)})` : ''}`);
+  }
+  if (typeof t.state === 'string') return fromLevel(t.state, 'state', `Thermal state ${t.state.toLowerCase()}`);
   return null;
 }
 
@@ -177,13 +217,18 @@ export function availability(pc, { local = false } = {}) {
       : sig('unavailable', 'Needs T3 thread data');
   out.disconnect = local ? sig('unavailable', 'This is the monitor’s own PC') : sig('available', 'Connection status');
 
-  const reading = (fn, whyNot) => {
-    const r = fn(pc);
-    return r ? sig(r.via === 'usage' && fn === memoryReading ? 'partial' : 'available', r.via === 'usage' && fn === memoryReading ? 'Memory use only; the OS reports no pressure level' : `Reported as ${r.via}`) : sig('unavailable', whyNot);
+  const VIA = {
+    psi: 'Linux memory stall (PSI)', free: 'macOS memory pressure', pressure: 'Reported pressure level',
+    usage: 'Used capacity', temperature: 'Sensor temperature', 'speed-limit': 'CPU speed limit', state: 'Reported state', battery: 'Battery',
   };
-  out.memory = reading(memoryReading, 'No memory reading');
-  out.thermal = reading(thermalReading, 'No thermal state or temperature reported on this OS');
+  const reading = (read, whyNot, { partialVia } = {}) => {
+    const r = read(pc);
+    if (!r) return sig('unavailable', whyNot);
+    return sig(r.via === partialVia ? 'partial' : 'available', r.via === partialVia ? 'Memory use only; this OS reports no pressure level' : VIA[r.via] || r.via);
+  };
+  out.memory = reading(memoryReading, 'No memory reading', { partialVia: 'usage' });
+  out.thermal = reading(thermalReading, 'No thermal reading from this OS or hardware');
   out.disk = reading(diskReading, 'No disk reading');
-  out.battery = reading(batteryReading, 'No battery reported (a desktop, or the OS does not expose it)');
+  out.battery = reading(batteryReading, 'No battery, or the OS did not report charging state');
   return out;
 }
