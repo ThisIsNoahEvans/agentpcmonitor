@@ -197,10 +197,10 @@ export async function collectStorage({ active = true } = {}) {
   };
 }
 
-export async function runSafeCleanup(dryRun = false) {
+export async function runSafeCleanup(dryRun = false, { env = process.env } = {}) {
   const args = [HYGIENE_SCRIPT, '--json'];
   if (dryRun) args.push('--dry-run');
-  const { stdout } = await execFileAsync('python3', args, { timeout: 60_000 });
+  const { stdout } = await execFileAsync('python3', args, { timeout: 60_000, env });
   const result = JSON.parse(stdout);
   if (!dryRun) {
     onCleanupHook?.();
