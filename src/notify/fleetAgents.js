@@ -131,7 +131,8 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
   let dirty = false;
   let lastSave = 0;
   let sending = false;
-  let delivering = Promise.resolve();
+  const inflight = new Set(); // background deliveries, so settled() waits for all of them
+  let writing = Promise.resolve(); // saves run one at a time: they share one temp file
   let lastView = null;
   let seenIds = new Set();
   const pending = new Map(); // condition key -> first time it was seen true
@@ -152,18 +153,22 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
     seenIds = new Set(state.seen);
   }
 
-  async function save(now, force = false) {
-    if (!file || !dirty || (!force && now - lastSave < SAVE_EVERY_MS)) return;
+  function save(now, force = false) {
+    if (!file || !dirty || (!force && now - lastSave < SAVE_EVERY_MS)) return writing;
     dirty = false;
     lastSave = now;
-    try {
-      await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
-      await fs.writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
-      await fs.rename(`${file}.tmp`, file);
-    } catch (err) {
-      dirty = true;
-      console.error(`[fleet agents] could not save state: ${err.message}`);
-    }
+    const data = JSON.stringify(state);
+    writing = writing.then(async () => {
+      try {
+        await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
+        await fs.writeFile(`${file}.tmp`, data, { mode: 0o600 });
+        await fs.rename(`${file}.tmp`, file);
+      } catch (err) {
+        dirty = true;
+        console.error(`[fleet agents] could not save state: ${err.message}`);
+      }
+    });
+    return writing;
   }
 
   const touch = () => { dirty = true; };
@@ -682,7 +687,8 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
       await summaryTick(now, lastView);
       await save(now);
     })().catch((err) => console.error(`[fleet agents] delivery failed: ${err.message}`));
-    delivering = done;
+    inflight.add(done);
+    done.finally(() => inflight.delete(done));
     if (!deferDelivery) await done;
     return lastView;
   }
@@ -742,7 +748,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
   }
 
   return {
-    load, sample, action, settled: () => delivering, setNotify: (fn) => { notify = typeof fn === 'function' ? fn : null; }, flush: (now = Date.now()) => save(now, true), digestLines,
+    load, sample, action, settled: async () => { while (inflight.size) await Promise.all([...inflight]); await writing; }, setNotify: (fn) => { notify = typeof fn === 'function' ? fn : null; }, flush: (now = Date.now()) => save(now, true), digestLines,
     // For tests and diagnostics.
     get state() { return state; },
     buildSummary: (kind, now, since) => buildSummary(kind, now, lastView || { machines: [], inbox: [] }, { since }),

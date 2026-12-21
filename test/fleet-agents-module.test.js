@@ -210,3 +210,20 @@ test('the host notifier folds fleet lines into its daily digest', async () => {
   assert.equal(legacyDigestEnabled(), true);
   registerLegacyDigest(null);
 });
+
+test('rapid samples leave nothing writing once reset returns, so the data directory can be removed', async () => {
+  const dir = await tmp();
+  try {
+    await agents.reset();
+    const snapshot = { pcs: [{ id: 'p', hostname: 'P', status: 'online', threads: [] }] };
+    for (let i = 0; i < 20; i++) {
+      await agents.sample({ snapshot: { pcs: [{ ...snapshot.pcs[0], seen: NOW + i }] }, now: NOW + i * 11_000, dataDir: dir });
+      await agents.action({ body: { op: 'snooze', target: 'all', until: '1h' }, role: 'admin', now: NOW + i * 11_000 });
+    }
+    await agents.reset();
+    await fs.rm(dir, { recursive: true }); // throws ENOTEMPTY if a write was still in flight
+  } finally {
+    await agents.reset();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
