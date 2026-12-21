@@ -56,7 +56,8 @@ test('collect reads recent runs and pending requests from T3 read-only', async (
   try {
     const file = path.join(dir, 'statev2.sqlite');
     makeDb(file);
-    await withEnv({ T3_STATE_DB: file, APM_T3_THREAD_URL: 'https://t3.example/t/{id}' }, async () => {
+    await fs.writeFile(path.join(dir, 'environment-id'), 'env-1\n');
+    await withEnv({ T3_STATE_DB: file, APM_T3_WEB_URL: 'https://t3.example' }, async () => {
       const out = await agents.collect({ now: NOW });
       assert.equal(out.v, 1);
       assert.equal(out.t3.available, true);
@@ -67,9 +68,29 @@ test('collect reads recent runs and pending requests from T3 read-only', async (
       assert.equal(failed.title, 'Refactor the parser');
       assert.equal(failed.project, 'Studio');
       assert.equal(failed.endedAt, NOW - 120_000);
-      assert.equal(failed.url, 'https://t3.example/t/t1');
+      assert.equal(failed.url, 'https://t3.example/threads/env-1/t1');
       assert.deepEqual(out.requests.map((r) => [r.id, r.kind]).sort(), [['q1', 'user_input'], ['q2', 'command_approval']]);
       assert.equal(JSON.parse(JSON.stringify(out)).requests.length, 2, 'plain JSON');
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('collect leaves links null unless this machine has a web origin and an environment id', async () => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'statev2.sqlite');
+    makeDb(file);
+    await withEnv({ T3_STATE_DB: file, APM_T3_WEB_URL: 'https://t3.example' }, async () => {
+      assert.ok((await agents.collect({ now: NOW })).runs.every((r) => r.url === null), 'no environment id');
+    });
+    await fs.writeFile(path.join(dir, 'environment-id'), 'env-1');
+    await withEnv({ T3_STATE_DB: file, APM_T3_WEB_URL: 'https://user:pw@t3.example' }, async () => {
+      assert.ok((await agents.collect({ now: NOW })).runs.every((r) => r.url === null), 'credentials in the origin are refused');
+    });
+    await withEnv({ T3_STATE_DB: file, APM_T3_WEB_URL: undefined }, async () => {
+      assert.ok((await agents.collect({ now: NOW })).runs.every((r) => r.url === null));
     });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
