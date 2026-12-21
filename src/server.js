@@ -3,6 +3,7 @@ import { createFleet } from './collectors/pcs.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -31,6 +32,8 @@ import { createActions } from './actions/index.js';
 import { isAlive, procInfo, pruneDockerBuilderCache, restartUserUnit, signal, unitMainPid } from './actions/system.js';
 import { createNotifier } from './notify/index.js';
 import { DATA_DIR } from './notify/store.js';
+import { createTransport } from './transport/index.js';
+import { expandHome } from './env.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -45,8 +48,18 @@ const IDLE_GRACE_MS = 15_000;
 const MAX_HISTORY = 90;
 const MAX_SSE_CLIENTS = 64;
 const SHUTDOWN_FORCE_MS = 5_000;
+const FLEET_BACKGROUND_MS = 60_000; // peers and fleet modules keep a slow pace with no viewer
 const isolate = createIsolator();
 const fleet = createFleet(process.env.APM_SSH_PCS);
+
+// Optional native TLS (APM_TLS_CERT + APM_TLS_KEY). Otherwise terminate TLS in a proxy.
+const TLS_CERT = expandHome(process.env.APM_TLS_CERT);
+const TLS_KEY = expandHome(process.env.APM_TLS_KEY);
+if (Boolean(TLS_CERT) !== Boolean(TLS_KEY)) {
+  console.error('APM_TLS_CERT and APM_TLS_KEY must be set together');
+  process.exit(1);
+}
+const tlsOptions = TLS_CERT ? { cert: await fs.readFile(TLS_CERT), key: await fs.readFile(TLS_KEY) } : null;
 
 const history = [];
 let latestSnapshot = null;
@@ -60,6 +73,12 @@ let lastActiveSampleAt = 0;
 
 // Section revisions for delta SSE ticks (avoids re-serializing and re-rendering unchanged sections)
 const DELTA_SECTIONS = ['pcs', 'limits', 'runners', 't3', 'processes', 'storage', 'docker'];
+// Large per-PC module data (pc.extensions) and snapshot.fleet are sent per item, only when changed:
+// tick.pcs entries carry no extensions; tick.pcExtensions = { pcId: extensions|null } for changed PCs;
+// tick.fleet = { NAME: value } for changed modules. Full snapshots (init, /api/stats) include everything.
+const pcExtensionJson = new Map();
+const fleetJson = new Map();
+let lastFleetActiveAt = 0;
 const sectionJson = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, '']));
 const sectionRevs = Object.fromEntries(DELTA_SECTIONS.map((k) => [k, 0]));
 let lastFilesystemsJson = '';
@@ -74,6 +93,9 @@ function sectionPayloadForDiff(snapshot, key) {
       scanning: snapshot.storage.scanning,
       smart: snapshot.storage.smart,
     };
+  }
+  if (key === 'pcs') {
+    return (snapshot.pcs || []).map(({ extensions, ...pc }) => pc);
   }
   if (key === 'processes') {
     // The dashboard only renders the top 6 processes; cap SSE ticks at 8 while /api/stats keeps all 15.
@@ -114,6 +136,12 @@ function broadcastSse(eventName, dataObj) {
   if (!sseClients.size) return;
   const payload = `event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
   for (const res of sseClients) {
+    // Revoked keys, rotated sessions and expired sign-ins end open streams.
+    if (transport && !transport.stillValid(res.apmIdentity)) {
+      sseClients.delete(res);
+      try { res.end(); } catch {}
+      continue;
+    }
     try {
       res.write(payload);
     } catch {
@@ -121,6 +149,29 @@ function broadcastSse(eventName, dataObj) {
     }
   }
 }
+
+function diffPerItem(store, entries) {
+  let changed = null;
+  const seen = new Set();
+  for (const [key, value] of entries) {
+    seen.add(key);
+    const json = JSON.stringify(value ?? null);
+    if (store.get(key) !== json) {
+      store.set(key, json);
+      (changed ||= {})[key] = value ?? null;
+    }
+  }
+  for (const key of [...store.keys()]) {
+    if (!seen.has(key)) {
+      store.delete(key);
+      (changed ||= {})[key] = null;
+    }
+  }
+  return changed;
+}
+
+const pcExtensionEntries = (snapshot) => (snapshot.pcs || []).map((pc) => [pc.id, pc.extensions]);
+const fleetEntries = (snapshot) => Object.entries(snapshot.fleet || {});
 
 const metricsHistory = createHistory({ dir: path.join(DATA_DIR, 'history') });
 const historyEnabled = process.env.APM_HISTORY !== 'off';
@@ -133,6 +184,23 @@ const notifier = await createNotifier({
     broadcastSse('alerts', payload);
   },
 });
+
+// Dashboard sign-in, roles, companion PCs and optional src/fleet/NAME.js modules.
+let transport = null;
+try {
+  transport = await createTransport({
+    dataDir: DATA_DIR,
+    host: HOST,
+    tls: Boolean(tlsOptions),
+    sendJson: (req, res, status, obj) => sendJson(req, res, status, obj),
+    readJsonBody: (req, limit) => readJsonBody(req, limit),
+    getSnapshot: () => latestSnapshot,
+    fleetDir: expandHome(process.env.APM_FLEET_DIR) || undefined, // tests point this at fixtures
+  });
+} catch (err) {
+  console.error(`[auth] ${err.message}`);
+  process.exit(1);
+}
 
 function extractCpuTemp(sensors) {
   if (!Array.isArray(sensors)) return null;
@@ -207,7 +275,14 @@ async function sampleOnce({ forceActive = false } = {}) {
       storage,
     };
 
-    snapshot.pcs = isolate.runSync('pcs', () => fleet(snapshot, active), []);
+    // Peers keep a slow background pace with no viewer, so history and alerts stay current.
+    const fleetActive = active || ts - lastFleetActiveAt >= FLEET_BACKGROUND_MS;
+    if (fleetActive) lastFleetActiveAt = ts;
+    snapshot.pcs = transport.decoratePcs(snapshot, isolate.runSync('pcs', () => fleet(snapshot, fleetActive), []));
+    snapshot.fleet = await transport.sampleFleet(snapshot, ts).catch((err) => {
+      console.error('[fleet]', err.message);
+      return latestSnapshot?.fleet ?? {};
+    });
     try {
       forecastTracker.observe(snapshot, ts);
       snapshot.forecasts = forecastTracker.forecasts(ts);
@@ -285,6 +360,10 @@ async function sampleOnce({ forceActive = false } = {}) {
           delta[key] = value;
         }
       }
+      const pcExtensions = diffPerItem(pcExtensionJson, pcExtensionEntries(snapshot));
+      if (pcExtensions) delta.pcExtensions = pcExtensions;
+      const fleetDelta = diffPerItem(fleetJson, fleetEntries(snapshot));
+      if (fleetDelta) delta.fleet = fleetDelta;
       delta.revs = { ...sectionRevs };
       broadcastSse('tick', delta);
     }
@@ -481,9 +560,14 @@ async function handleRequest(req, res) {
   const isGetOrHead = req.method === 'GET' || req.method === 'HEAD';
   const headOnly = req.method === 'HEAD';
 
+  // Sign-in, role and same-origin checks for everything (see src/transport/guard.js).
+  if (transport.gate(req, res, url)) return;
+
   if (isGetOrHead && STATIC_FILES.has(pathname)) {
     return serveStatic(req, res, pathname, headOnly);
   }
+
+  if (await transport.handle(req, res, url)) return;
 
   // Other sites must not drive the POST actions with your Access session.
   const fetchSite = req.headers['sec-fetch-site'];
@@ -521,6 +605,8 @@ async function handleRequest(req, res) {
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {
+    // Public for liveness checks; details only for signed-in viewers.
+    if (!req.apmIdentity) return sendJson(req, res, 200, { ok: true });
     return sendJson(req, res, 200, { ok: true, uptimeSec: Math.floor(process.uptime()) });
   }
 
@@ -620,6 +706,8 @@ async function handleRequest(req, res) {
       if (!closed && latestSnapshot) {
         // Ensure sectionJson/revs match latestSnapshot before delta ticks begin
         lastFilesystemsJson = JSON.stringify(latestSnapshot.storage.filesystems);
+        diffPerItem(pcExtensionJson, pcExtensionEntries(latestSnapshot));
+        diffPerItem(fleetJson, fleetEntries(latestSnapshot));
         for (let i = 0; i < DELTA_SECTIONS.length; i++) {
           const key = DELTA_SECTIONS[i];
           const json = JSON.stringify(sectionPayloadForDiff(latestSnapshot, key));
@@ -633,6 +721,7 @@ async function handleRequest(req, res) {
         );
       }
       if (!closed) {
+        res.apmIdentity = req.apmIdentity;
         sseClients.add(res);
       }
     } finally {
@@ -668,7 +757,7 @@ async function handleRequest(req, res) {
   return sendJson(req, res, 404, { error: 'Not found' });
 }
 
-const server = http.createServer((req, res) => {
+const server = (tlsOptions ? https.createServer.bind(null, tlsOptions) : http.createServer)((req, res) => {
   handleRequest(req, res).catch((err) => {
     console.error(`[request error] ${req.method} ${req.url}: ${err?.message || err}`);
     if (res.headersSent) {
@@ -686,6 +775,11 @@ const server = http.createServer((req, res) => {
 const pingTimer = setInterval(() => {
   if (!sseClients.size) return;
   for (const res of sseClients) {
+    if (!transport.stillValid(res.apmIdentity)) {
+      sseClients.delete(res);
+      try { res.end(); } catch {}
+      continue;
+    }
     try {
       res.write(': ping\n\n');
     } catch {
@@ -709,7 +803,7 @@ server.on('error', (err) => {
 process.on('unhandledRejection', (err) => console.error('[unhandled rejection]', err?.message || err));
 
 server.listen(PORT, HOST, () => {
-  console.log(`agentpcmonitor listening on http://${HOST}:${PORT}`);
+  console.log(`agentpcmonitor listening on ${tlsOptions ? 'https' : 'http'}://${HOST}:${PORT} (auth ${transport.mode()})`);
 });
 
 function shutdown() {
@@ -717,6 +811,7 @@ function shutdown() {
   clearInterval(pingTimer);
   stopHardware();
   notifier.close?.();
+  transport.close();
   for (const res of sseClients) {
     try {
       res.end();
