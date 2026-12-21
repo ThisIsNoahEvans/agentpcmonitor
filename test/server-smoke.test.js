@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { linuxServerSkipReason, stopChild, waitForServerReady } from './helpers/serverProcess.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +21,7 @@ function get(port, p, headers = {}) {
   });
 }
 
-test('server boots on an isolated port and serves stable API shapes', { timeout: 60_000 }, async () => {
+test('server boots on an isolated port and serves stable API shapes', { skip: linuxServerSkipReason(), timeout: 60_000 }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'apm-smoke-'));
   const port = 20_000 + Math.floor(Math.random() * 20_000);
   const child = spawn(process.execPath, ['src/server.js'], {
@@ -29,11 +30,7 @@ test('server boots on an isolated port and serves stable API shapes', { timeout:
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   try {
-    await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('server did not start')), 40_000);
-      child.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(t); resolve(); } });
-      child.on('exit', (code) => reject(new Error(`server exited early (${code})`)));
-    });
+    await waitForServerReady(child, { readyText: 'listening', timeoutMs: 40_000 });
     assert.equal((await get(port, '/api/health')).status, 200);
 
     const plain = await get(port, '/api/stats');
@@ -53,8 +50,7 @@ test('server boots on an isolated port and serves stable API shapes', { timeout:
     assert.equal((await get(port, '/api/nope')).status, 404);
     assert.equal((await get(port, '/api/history?metric=bogus&range=1h')).status, 400);
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((r) => { child.on('exit', r); setTimeout(r, 8_000).unref(); });
+    await stopChild(child, { timeoutMs: 8_000 });
     await rm(dir, { recursive: true, force: true });
   }
 });

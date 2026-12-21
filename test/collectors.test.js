@@ -11,6 +11,12 @@ import { formatDockerDfPayload, formatDockerSize } from '../src/collectors/docke
 import { buildDuCommand, createDuQueue, execDu, parseDuOutput, queueDuBytes } from '../src/collectors/duQueue.js';
 import { parseProcStat } from '../src/collectors/procScan.js';
 import { parseSystemctlBatch } from '../src/collectors/systemdUnits.js';
+import {
+  createBoundedTextBuffer,
+  linuxServerSkipReason,
+  stopChild,
+  waitForServerReady,
+} from './helpers/serverProcess.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -264,7 +270,79 @@ function httpGet(port, urlPath, headers = {}) {
   });
 }
 
-test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE ticks', async () => {
+test('server startup helper fails promptly with bounded stderr and cleanup does not hang after early exit', async () => {
+  // 1. Early exit before startup rejects promptly with stderr diagnostics and stopChild returns immediately
+  const earlyExitChild = spawn(
+    process.execPath,
+    ['-e', 'process.stderr.write("ENOENT: /proc/stat missing\\n"); process.exit(2);'],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  const startMs = Date.now();
+  try {
+    await assert.rejects(
+      waitForServerReady(earlyExitChild, { readyText: 'listening on', timeoutMs: 5_000 }),
+      (err) =>
+        err.message.includes('Server exited early with code 2') &&
+        err.message.includes('ENOENT: /proc/stat missing')
+    );
+  } finally {
+    await stopChild(earlyExitChild, { timeoutMs: 2_000 });
+  }
+  assert.ok(Date.now() - startMs < 3_000, 'early exit + cleanup should finish promptly without hanging');
+  assert.equal(earlyExitChild.exitCode, 2);
+
+  // 2. Large stderr output is bounded
+  const noisyChild = spawn(
+    process.execPath,
+    ['-e', 'process.stderr.write("boom-header\\n" + "x".repeat(16384)); process.exit(1);'],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  try {
+    await assert.rejects(
+      waitForServerReady(noisyChild, { readyText: 'listening on', timeoutMs: 5_000, maxStderrBytes: 256 }),
+      (err) => {
+        const idx = err.message.indexOf('\nstderr:\n');
+        assert.ok(idx !== -1, 'expected stderr section in error message');
+        const stderrSection = err.message.slice(idx + '\nstderr:\n'.length);
+        assert.ok(stderrSection.length <= 256, `expected stderr <= 256 chars, got ${stderrSection.length}`);
+        assert.ok(stderrSection.includes('boom-header'));
+        assert.ok(stderrSection.endsWith('...[truncated]'));
+        return true;
+      }
+    );
+  } finally {
+    await stopChild(noisyChild, { timeoutMs: 2_000 });
+  }
+
+  // 3. stopChild handles already-exited (by signal) and still-running children cleanly
+  const signaledChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolve) => {
+    signaledChild.once('exit', resolve);
+    signaledChild.kill('SIGKILL');
+  });
+  assert.equal(signaledChild.signalCode, 'SIGKILL');
+  await stopChild(signaledChild, { timeoutMs: 1_000 });
+
+  const runningChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await stopChild(runningChild, { timeoutMs: 2_000 });
+  assert.ok(runningChild.exitCode !== null || runningChild.signalCode !== null);
+
+  // 4. Bounded text buffer and Linux-only skip helper distinguish platforms
+  const buf = createBoundedTextBuffer(64);
+  buf.append('short message');
+  assert.equal(buf.truncated, false);
+  assert.equal(buf.format(), 'short message');
+
+  assert.equal(linuxServerSkipReason('linux'), false);
+  assert.equal(typeof linuxServerSkipReason('darwin'), 'string');
+  assert.match(linuxServerSkipReason('darwin'), /Linux-only/i);
+});
+
+test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE ticks', { skip: linuxServerSkipReason() }, async () => {
   const port = 43780 + Math.floor(Math.random() * 1000);
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'src', 'server.js')], {
     env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
@@ -272,19 +350,7 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
   });
 
   try {
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Server failed to start in time')), 10_000);
-      child.stdout.on('data', (d) => {
-        if (d.toString().includes('listening on')) {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-      child.once('exit', (code) => {
-        clearTimeout(timeout);
-        reject(new Error(`Server exited early with code ${code}`));
-      });
-    });
+    await waitForServerReady(child, { readyText: 'listening on', timeoutMs: 10_000 });
 
     // 1. Gzip + ETag + 304 on static asset
     const r1 = await httpGet(port, '/app.js?v=10', { 'Accept-Encoding': 'gzip' });
@@ -364,7 +430,6 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
       `delta tick (${tick.rawLen}B) should be smaller than equivalent full snapshot (${fullSize}B)`
     );
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((resolve) => child.once('exit', resolve));
+    await stopChild(child);
   }
 });
