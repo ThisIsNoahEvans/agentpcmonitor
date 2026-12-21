@@ -16,7 +16,7 @@
   <meta name="site-kind" content="software">
   <meta name="description" content="Compare agent PCs, inspect T3 threads and check system capacity.">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=21">
+  <link rel="stylesheet" href="/style.css?v=22">
 </head>
 <body>
   <a class="skip" href="#content">Skip to dashboard</a>
@@ -38,9 +38,9 @@
         <kbd>⌘K</kbd>
       </button>
 
+      <div class="scope hidden" id="scope-rail" role="radiogroup" aria-label="Computers in scope"></div>
+
       <nav class="nav" role="tablist" aria-label="Sections" aria-orientation="vertical">
-        <button class="tab hidden" role="tab" data-tab="pcs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="11" rx="2"/><path d="M9 14v4m-4 0h7m8-10h2v12H11"/></svg><span class="tab-label">All PCs</span><span class="nav-meta" id="pc-count"></span></button>
-        <span class="local-label hidden" id="local-label"></span>
         <button class="tab" role="tab" data-tab="overview">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
           <span class="tab-label">Overview</span>
@@ -99,7 +99,9 @@
           <button aria-label="Local system details" id="btn-mobile-host" class="mobile-brand" type="button">
             <span class="logo sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 15.5L9.5 6l4.5 7.5L16.5 9 20 15.5"/><circle cx="19.5" cy="6.5" r="2"/></svg></span>
           </button>
-          <h1 id="view-title" class="view-title">Overview</h1>
+          <h1 class="view-heading"><span id="view-title" class="view-title">Overview</span><span id="scope-crumb" class="scope-crumb"></span></h1>
+          <button id="scope-back" class="btn ghost sm scope-back hidden" type="button" title="Back to all PCs (0)">← All PCs</button>
+          <div class="scope scope-strip hidden" id="scope-strip" role="radiogroup" aria-label="Computers in scope"></div>
           <div id="attention" class="attention" aria-live="polite"></div>
         </div>
         <div class="topbar-right">
@@ -114,13 +116,10 @@
       </header>
 
       <main class="content" id="content" tabindex="-1">
-        <section class="panel fleet hidden" id="tab-pcs" role="tabpanel" data-panel="pcs" data-enter>
-          <div class="pc-summary" id="pc-summary"></div>
-          <div class="pc-list" id="pc-list" aria-label="Select a PC"></div>
-          <div id="pc-detail"></div>
-        </section>
         <!-- OVERVIEW -->
-        <section class="panel ov" id="tab-overview" role="tabpanel" data-panel="overview">
+        <section class="panel view-overview" id="tab-overview" role="tabpanel" data-panel="overview">
+          <div class="scope-view" id="sv-overview"></div>
+          <div class="host-detail ov" data-host-only>
           <section class="hero" id="hero-grid">
             <article class="card metric" id="m-cpu" tabindex="0" role="button" aria-label="CPU history"></article>
             <article class="card metric" id="m-mem" tabindex="0" role="button" aria-label="Memory history"></article>
@@ -238,10 +237,14 @@
               <div id="ov-usage" class="compact-table"></div>
             </section>
           </div>
+          </div>
+          <div class="fleet-slots" data-slots="overview"></div>
         </section>
 
         <!-- AI -->
-        <section class="panel ai hidden" id="tab-ai" role="tabpanel" data-panel="ai">
+        <section class="panel view-ai hidden" id="tab-ai" role="tabpanel" data-panel="ai">
+          <div class="scope-view" id="sv-ai"></div>
+          <div class="host-detail ai" data-host-only>
           <section class="card fill">
             <div class="card-head">
               <h2>Accounts</h2>
@@ -279,10 +282,14 @@
             </div>
             <div id="usage-body" class="scroll"></div>
           </section>
+          </div>
+          <div class="fleet-slots" data-slots="ai"></div>
         </section>
 
         <!-- AGENTS -->
-        <section class="panel agents-tab hidden" id="tab-agents" role="tabpanel" data-panel="agents">
+        <section class="panel view-agents hidden" id="tab-agents" role="tabpanel" data-panel="agents">
+          <div class="scope-view" id="sv-agents"></div>
+          <div class="host-detail agents-tab" data-host-only>
           <div id="tl-stats" class="kpis"></div>
           <div class="agents-split">
             <section class="card timeline fill" id="timeline">
@@ -317,10 +324,14 @@
               <div id="agents" class="list-stack scroll"></div>
             </section>
           </div>
+          </div>
+          <div class="fleet-slots" data-slots="agents"></div>
         </section>
 
         <!-- MACHINE -->
-        <section class="panel machine hidden" id="tab-machine" role="tabpanel" data-panel="machine">
+        <section class="panel view-machine hidden" id="tab-machine" role="tabpanel" data-panel="machine">
+          <div class="scope-view" id="sv-machine"></div>
+          <div class="host-detail machine" data-host-only>
           <section class="sensors-bar" id="sensors-strip" aria-label="Hardware sensors"></section>
           <div class="machine-grid">
             <div class="machine-left">
@@ -372,10 +383,14 @@
               <div id="wt-table" class="wt-table scroll"></div>
             </article>
           </div>
+          </div>
+          <div class="fleet-slots" data-slots="machine"></div>
         </section>
 
         <!-- STORAGE -->
-        <section class="panel storage hidden" id="tab-storage" role="tabpanel" data-panel="storage">
+        <section class="panel view-storage hidden" id="tab-storage" role="tabpanel" data-panel="storage">
+          <div class="scope-view" id="sv-storage"></div>
+          <div class="host-detail storage" data-host-only>
           <div class="storage-main">
             <article class="card">
               <div class="card-head">
@@ -441,13 +456,14 @@
               <div id="cleanup-banner" class="banner hidden"></div>
             </article>
           </div>
+          </div>
+          <div class="fleet-slots" data-slots="storage"></div>
         </section>
       </main>
     </div>
 
     <!-- Mobile Bottom Tab Bar -->
     <nav class="mobile-nav" aria-label="Mobile navigation">
-      <button class="mtab hidden" data-tab="pcs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="11" rx="2"/><path d="M9 14v4m-4 0h7m8-10h2v12H11"/></svg><span>PCs</span></button>
       <button class="mtab" data-tab="overview"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Overview</span><i class="tdot"></i></button>
       <button class="mtab" data-tab="ai"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg><span>AI</span><i class="tdot"></i></button>
       <button class="mtab" data-tab="agents"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Agents</span><i class="tdot"></i></button>
