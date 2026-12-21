@@ -24,7 +24,6 @@ export function withTimeout(promise, ms, label) {
     Promise.resolve(promise).finally(() => clearTimeout(timer)),
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms);
-      timer.unref?.();
     }),
   ]);
 }

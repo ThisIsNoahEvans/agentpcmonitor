@@ -123,7 +123,6 @@ export function createCompanionHub({ listPaired, now = Date.now, audit = () => {
     if (s.queue.length) return Promise.resolve(s.queue.splice(0));
     return new Promise((resolve) => {
       const timer = setTimeout(() => done([]), timeoutMs);
-      timer.unref?.();
       const waiter = { resolve: (cmds) => done(cmds) };
       function done(cmds) {
         clearTimeout(timer);
@@ -155,7 +154,6 @@ export function createCompanionHub({ listPaired, now = Date.now, audit = () => {
     const cmd = { id: crypto.randomUUID(), name, payload: payload ?? null, issuedAt: now() };
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => settle(new Error('Companion did not answer in time')), timeoutMs);
-      timer.unref?.();
       function settle(err, value) {
         clearTimeout(timer);
         if (!s.pending.has(cmd.id)) return;
