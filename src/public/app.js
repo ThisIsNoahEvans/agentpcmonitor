@@ -8,13 +8,14 @@ import {
 } from './fmt.js';
 import { getForecasts } from './forecast.js';
 import { getPrefs, OVERVIEW_WIDGETS, setPref, subscribePrefs, toggleHideAccount, togglePinAccount } from './prefs.js';
-import { renderPCs } from './pcs.js';
-import { configurePCs, getActiveTab } from './tabs.js';
+import { applyFleetDelta, combinedAttention, fleetAttention, navMeta, normalizePCs, renderScopeView, scopedPCs } from './pcs.js';
+import { configurePCs, getActiveTab, getScope, isMulti, selectScope } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
 
 let history = [];
 let snap = null;
+let pcs = [];
 let revs = { limits: -1, runners: -1, t3: -1, processes: -1, storage: -1, docker: -1 };
 const renderedRevs = { limits: -2, runners: -2, t3: -2, processes: -2, storage: -2, docker: -2 };
 let lastTimeBucket = -1;
@@ -923,14 +924,23 @@ function attentionItems(s) {
   return out.sort((a, b) => (a.sev === b.sev ? 0 : a.sev === 'bad' ? -1 : 1));
 }
 
+/** Attention for the current scope: hub checks, fleet checks, or one peer's checks. */
+function scopedAttention(s, scope) {
+  if (!isMulti() || scope === 'local') return attentionItems(s);
+  if (scope === 'all') return combinedAttention(pcs, s, attentionItems(s));
+  return fleetAttention(scopedPCs(pcs, scope), s);
+}
+
 function renderNavAndAttention(s) {
-  const items = attentionItems(s);
-  const attKey = `${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
+  const scope = getScope();
+  const items = scopedAttention(s, scope);
+  const attKey = `${scope}|${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
   if (attKey !== lastAttentionKey) {
     lastAttentionKey = attKey;
+    const href = (i) => `#${i.tab}${i.scope && i.scope !== 'all' && isMulti() ? `/${encodeURIComponent(i.scope)}` : ''}`;
     $('attention').innerHTML = items.length
-      ? items.map((i) => `<a class="att ${i.sev}" href="#${i.tab}" data-goto="${i.tab}"${i.highlight ? ` data-highlight="${i.highlight}"` : ''}><i></i>${esc(i.text)}</a>`).join('')
-      : '<span class="att ok"><i></i>Healthy</span>';
+      ? items.map((i) => `<a class="att ${i.sev}" href="${esc(href(i))}" data-goto="${i.tab}"${i.scope ? ` data-goto-scope="${esc(i.scope)}"` : ''}${i.highlight ? ` data-highlight="${esc(i.highlight)}"` : ''}><i></i>${esc(i.text)}</a>`).join('')
+      : `<span class="att ok"><i></i>${scope === 'all' && isMulti() ? 'All PCs healthy' : 'Healthy'}</span>`;
 
     const worst = {};
     for (const i of items) if (worst[i.tab] !== 'bad') worst[i.tab] = i.sev;
@@ -938,6 +948,20 @@ function renderNavAndAttention(s) {
     for (const t of document.querySelectorAll('.tab, .mtab')) {
       t.dataset.sev = worst[t.dataset.tab] || '';
     }
+  }
+
+  if (isMulti() && scope !== 'local') {
+    const inScope = scopedPCs(pcs, scope);
+    const metas = ['ai', 'agents', 'machine', 'storage'].map((v) => [v, navMeta(v, inScope, s)]);
+    const key = `${scope}|${JSON.stringify(metas)}`;
+    if (key !== lastNavMetaKey) {
+      lastNavMetaKey = key;
+      for (const [v, m] of metas) {
+        const el = document.querySelector(`[data-meta="${v}"]`);
+        if (el) { el.textContent = m.t; el.className = `nav-meta num ${m.c}`; }
+      }
+    }
+    return;
   }
 
   // Concise unified badges directly on rail tabs (zero duplicate status chips!)
@@ -957,7 +981,7 @@ function renderNavAndAttention(s) {
   const root = s.storage?.filesystems?.find((f) => f.mount === '/');
   const stMeta = root ? { t: `${root.usedPct.toFixed(0)}%`, c: root.usedPct >= 95 ? 'bad' : root.usedPct >= 85 ? 'warn' : '' } : { t: '', c: '' };
 
-  const navKey = `${aiMeta.t}:${aiMeta.c}|${agMeta.t}:${agMeta.c}|${mMeta.t}:${mMeta.c}|${stMeta.t}:${stMeta.c}`;
+  const navKey = `local|${aiMeta.t}:${aiMeta.c}|${agMeta.t}:${agMeta.c}|${mMeta.t}:${mMeta.c}|${stMeta.t}:${stMeta.c}`;
   if (navKey !== lastNavMetaKey) {
     lastNavMetaKey = navKey;
     const setMeta = (tab, { t, c }) => {
@@ -1083,11 +1107,11 @@ function renderNow() {
   if (!snap || paused) return;
   const s = snap;
   const h = s.system.host;
-  const hostKey = `${h.hostname}|${Math.floor(h.uptimeSec / 60)}`;
+  const hostKey = `${isMulti()}|${h.hostname}|${Math.floor(h.uptimeSec / 60)}`;
   if (hostKey !== lastHostKey) {
     lastHostKey = hostKey;
     setText($('host-name'), h.hostname);
-    setText($('host-sub'), `up ${fmtUptime(h.uptimeSec)}`);
+    setText($('host-sub'), `${isMulti() ? 'Hub · ' : ''}up ${fmtUptime(h.uptimeSec)}`);
   }
 
   const timeBucket = Math.floor(Date.now() / 30_000);
@@ -1095,7 +1119,10 @@ function renderNow() {
   lastTimeBucket = timeBucket;
 
   renderNavAndAttention(s);
-  if (getActiveTab() === 'pcs') renderPCs(s.pcs);
+  renderScopeSection(s);
+  renderFleetSlots(s);
+  // Hub panels render only while the hub is in scope; elsewhere they stay hidden and inert.
+  if (getScope() !== 'local') return;
   renderHero(s);
   renderSensors(s);
   renderLimits(s.limits, timeTick);
@@ -1103,6 +1130,99 @@ function renderNow() {
   renderT3(s.t3);
   renderProcs();
   renderStorage(s.storage, s.docker);
+}
+
+/* ---------- Fleet Scope Views & Feature Slots ---------- */
+
+/** Replaces markup only when it changed and keeps keyboard focus on the same control. */
+function setHtmlKeepFocus(el, html) {
+  if (!el || el.innerHTML === html) return;
+  const key = el.contains(document.activeElement) ? document.activeElement.dataset?.k : null;
+  el.innerHTML = html;
+  if (key) el.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus();
+}
+
+let lastScopeHtml = '';
+function renderScopeSection(s) {
+  const view = getActiveTab();
+  const scope = getScope();
+  const el = $(`sv-${view}`);
+  if (!el) return;
+  const html = isMulti()
+    ? renderScopeView(view, scope, pcs, { snapshot: s, hostAttention: scope === 'all' ? attentionItems(s) : null })
+    : '';
+  const key = `${view}|${html}`;
+  if (key === lastScopeHtml && el.innerHTML) return;
+  lastScopeHtml = key;
+  setHtmlKeepFocus(el, html);
+}
+
+// Optional feature modules (#54–#60): /fleet-NAME.js exporting render(root, ctx). Absent
+// modules are skipped; a failing module only blanks its own root.
+const FLEET_FEATURES = ['history', 'agents', 'analytics', 'health', 'management'];
+const fleetModules = new Map();
+const slotRoots = new Map();
+
+function slotRoot(name, view) {
+  const key = `${name}:${view}`;
+  let root = slotRoots.get(key);
+  if (root) return root;
+  const host = document.querySelector(`.fleet-slots[data-slots="${view}"]`);
+  if (!host) return null;
+  root = document.createElement('section');
+  root.className = 'fleet-slot';
+  root.dataset.slot = name;
+  root.dataset.view = view;
+  // Keep the declared feature order regardless of load order.
+  const after = FLEET_FEATURES.slice(FLEET_FEATURES.indexOf(name) + 1)
+    .map((n) => slotRoots.get(`${n}:${view}`)).find(Boolean);
+  host.insertBefore(root, after || null);
+  slotRoots.set(key, root);
+  return root;
+}
+
+function renderFleetSlots(s) {
+  if (!fleetModules.size) return;
+  const view = getActiveTab();
+  const scope = getScope();
+  const ctx = {
+    snapshot: s,
+    pcs: scopedPCs(pcs, scope),
+    scope,
+    view,
+    selectPC: (id) => selectScope(id === 'all' || pcs.some((p) => p.id === id) ? id : 'all'),
+  };
+  for (const [name, mod] of fleetModules) {
+    const root = slotRoot(name, view);
+    if (!root) continue;
+    try {
+      const out = mod.render(root, ctx);
+      if (out && typeof out.catch === 'function') out.catch((err) => slotFailed(name, root, err));
+    } catch (err) {
+      slotFailed(name, root, err);
+    }
+  }
+}
+
+function slotFailed(name, root, err) {
+  console.error(`fleet-${name} render failed`, err);
+  root.replaceChildren();
+  root.dataset.failed = 'true';
+}
+
+for (const name of FLEET_FEATURES) {
+  import(`/fleet-${name}.js`)
+    .then((mod) => {
+      if (typeof mod?.render !== 'function') return;
+      fleetModules.set(name, mod);
+      if (snap) renderFleetSlots(snap);
+    })
+    .catch(() => {}); // Feature not installed.
+}
+
+function setPCs(snapshot) {
+  pcs = normalizePCs(snapshot);
+  configurePCs(pcs);
 }
 
 function scheduleRender() {
@@ -1118,7 +1238,7 @@ function forceRenderAll() {
 
 function applyFullState(snapshot, hist, nextRevs) {
   snap = snapshot;
-  configurePCs(snap.pcs);
+  setPCs(snap);
   if (hist) history = hist;
   if (nextRevs) {
     revs = { ...revs, ...nextRevs };
@@ -1146,10 +1266,11 @@ function applyDeltaTick(d) {
         ...(d.filesystems ? { filesystems: d.filesystems } : {}),
       }
     : snap.storage;
+  const fleetDelta = applyFleetDelta(snap, d);
   snap = {
     ...snap,
     ts: d.ts,
-    pcs: d.pcs ?? snap.pcs,
+    pcs: fleetDelta.pcs,
     system: d.system || snap.system,
     hardware: d.hardware || snap.hardware,
     limits: d.limits ?? snap.limits,
@@ -1158,14 +1279,22 @@ function applyDeltaTick(d) {
     processes: d.processes ?? snap.processes,
     storage: nextStorage,
     docker: d.docker ?? snap.docker,
+    fleet: fleetDelta.fleet,
   };
+  if (d.pcs || d.pcExtensions || d.system || d.storage || d.filesystems) setPCs(snap);
   if (d.revs) revs = { ...revs, ...d.revs };
   scheduleRender();
 }
 
 /* ---------- Interactive Actions & Controls ---------- */
 
+/** Hub controls act on the hub only, so bring the hub into scope before running one. */
+function ensureHubScope() {
+  if (isMulti() && getScope() !== 'local') selectScope('local');
+}
+
 export async function refreshLimitsAction() {
+  ensureHubScope();
   const b = $('btn-refresh-limits');
   if (b) b.disabled = true;
   try {
@@ -1184,6 +1313,7 @@ export async function refreshLimitsAction() {
 }
 
 export async function rescanStorageAction() {
+  ensureHubScope();
   const b = $('btn-refresh-storage');
   if (b) b.disabled = true;
   try {
@@ -1197,6 +1327,7 @@ export async function rescanStorageAction() {
 }
 
 export async function runCleanupAction(dry) {
+  ensureHubScope();
   if (!dry) {
     const ok = await confirmDialog({
       title: 'Run storage hygiene?',
