@@ -8,9 +8,15 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { formatDockerDfPayload, formatDockerSize } from '../src/collectors/docker.js';
-import { queueDuBytes } from '../src/collectors/duQueue.js';
+import { buildDuCommand, createDuQueue, execDu, parseDuOutput, queueDuBytes } from '../src/collectors/duQueue.js';
 import { parseProcStat } from '../src/collectors/procScan.js';
 import { parseSystemctlBatch } from '../src/collectors/systemdUnits.js';
+import {
+  createBoundedTextBuffer,
+  linuxServerSkipReason,
+  stopChild,
+  waitForServerReady,
+} from './helpers/serverProcess.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -116,6 +122,142 @@ test('queueDuBytes measures directory size and deduplicates concurrent requests'
   }
 });
 
+test('buildDuCommand and parseDuOutput select Linux -sb vs macOS/BSD -sk units', () => {
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'linux', hasIonice: true, hasNice: true }),
+    {
+      cmd: '/usr/bin/ionice',
+      args: ['-c', '3', '/usr/bin/nice', '-n', '19', 'du', '-sb', '--', '/tmp/fixture'],
+      unitMultiplier: 1,
+    }
+  );
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'darwin', hasIonice: false, hasNice: true }),
+    {
+      cmd: '/usr/bin/nice',
+      args: ['-n', '19', 'du', '-sk', '--', '/tmp/fixture'],
+      unitMultiplier: 1024,
+    }
+  );
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'darwin', hasIonice: false, hasNice: false }),
+    {
+      cmd: 'du',
+      args: ['-sk', '--', '/tmp/fixture'],
+      unitMultiplier: 1024,
+    }
+  );
+
+  assert.equal(parseDuOutput('4096\t/tmp/fixture\n', 1), 4096);
+  assert.equal(parseDuOutput('4\t/tmp/fixture\n', 1024), 4096);
+  assert.equal(parseDuOutput('0\t/tmp/empty\n', 1024), 0);
+  assert.equal(parseDuOutput('', 1024), null);
+  assert.equal(parseDuOutput('du: illegal option -- b\n', 1024), null);
+  assert.equal(parseDuOutput('-4\t/tmp/bad\n', 1024), null);
+});
+
+test('execDu and createDuQueue handle macOS/Linux branches, dedup, and distinguish command errors', async () => {
+  const calls = [];
+  const darwinBytes = await execDu('/tmp/mac-fixture', {
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: true,
+    execFileFn: async (cmd, args) => {
+      calls.push({ cmd, args });
+      return { stdout: '4\t/tmp/mac-fixture\n' };
+    },
+  });
+  assert.equal(darwinBytes, 4096);
+  assert.deepEqual(calls[0], {
+    cmd: '/usr/bin/nice',
+    args: ['-n', '19', 'du', '-sk', '--', '/tmp/mac-fixture'],
+  });
+
+  // Real du -sk works cleanly on a 4096-byte fixture regardless of host OS,
+  // and real du errors on a missing path reject instead of returning 0
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'apm-du-bsd-'));
+  try {
+    await fs.writeFile(path.join(tmpDir, 'data.bin'), Buffer.alloc(4096, 1));
+    const bsdModeBytes = await execDu(tmpDir, { platform: 'darwin', hasIonice: false, hasNice: false });
+    assert.ok(bsdModeBytes >= 4096, `expected >= 4096 bytes in -sk mode, got ${bsdModeBytes}`);
+    await assert.rejects(
+      execDu(path.join(tmpDir, 'missing-dir'), { platform: 'darwin', hasIonice: false, hasNice: false }),
+      (err) => err && err.code !== 0
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // Genuine 0-byte output resolves 0 without triggering error handling
+  const zeroBytes = await execDu('/tmp/empty', {
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: false,
+    execFileFn: async () => ({ stdout: '0\t/tmp/empty\n' }),
+  });
+  assert.equal(zeroBytes, 0);
+
+  // Command errors and malformed output are distinguished rather than treated as valid 0 measurements
+  await assert.rejects(
+    execDu('/tmp/missing', {
+      platform: 'darwin',
+      hasIonice: false,
+      hasNice: false,
+      execFileFn: async () => {
+        const err = new Error('du failed');
+        err.code = 1;
+        err.stderr = 'du: /tmp/missing: No such file or directory';
+        throw err;
+      },
+    }),
+    (err) => err.code === 1 && err.stderr.includes('No such file or directory')
+  );
+  await assert.rejects(
+    execDu('/tmp/bad-output', {
+      platform: 'darwin',
+      hasIonice: false,
+      hasNice: false,
+      execFileFn: async () => ({ stdout: 'not-a-number\t/tmp/bad-output\n' }),
+    }),
+    (err) => err.code === 'EDU_PARSE'
+  );
+
+  // Queue deduplicates concurrent requests, reports command errors via onError, and does not report genuine 0
+  const errors = [];
+  let execCount = 0;
+  const queued = createDuQueue({
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: false,
+    interJobPauseMs: 0,
+    onError: (err, targetPath) => errors.push({ code: err.code, targetPath }),
+    execFileFn: async (_cmd, args) => {
+      execCount += 1;
+      const target = args.at(-1);
+      await new Promise((r) => setTimeout(r, 10));
+      if (target === '/tmp/missing') {
+        const err = new Error('ENOENT');
+        err.code = 1;
+        throw err;
+      }
+      if (target === '/tmp/empty') return { stdout: '0\t/tmp/empty\n' };
+      return { stdout: '8\t' + target + '\n' };
+    },
+  });
+
+  const a = queued('/tmp/shared');
+  const b = queued('/tmp/shared');
+  assert.equal(a, b);
+  assert.equal(await a, 8192);
+  assert.equal(execCount, 1);
+
+  assert.equal(await queued('/tmp/empty'), 0);
+  assert.equal(errors.length, 0, 'genuine 0-byte directory should not trigger onError');
+
+  assert.equal(await queued('/tmp/missing'), 0);
+  assert.deepEqual(errors, [{ code: 1, targetPath: '/tmp/missing' }]);
+});
+
 function httpGet(port, urlPath, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: urlPath, headers }, (res) => {
@@ -128,7 +270,79 @@ function httpGet(port, urlPath, headers = {}) {
   });
 }
 
-test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE ticks', async () => {
+test('server startup helper fails promptly with bounded stderr and cleanup does not hang after early exit', async () => {
+  // 1. Early exit before startup rejects promptly with stderr diagnostics and stopChild returns immediately
+  const earlyExitChild = spawn(
+    process.execPath,
+    ['-e', 'process.stderr.write("ENOENT: /proc/stat missing\\n"); process.exit(2);'],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  const startMs = Date.now();
+  try {
+    await assert.rejects(
+      waitForServerReady(earlyExitChild, { readyText: 'listening on', timeoutMs: 5_000 }),
+      (err) =>
+        err.message.includes('Server exited early with code 2') &&
+        err.message.includes('ENOENT: /proc/stat missing')
+    );
+  } finally {
+    await stopChild(earlyExitChild, { timeoutMs: 2_000 });
+  }
+  assert.ok(Date.now() - startMs < 3_000, 'early exit + cleanup should finish promptly without hanging');
+  assert.equal(earlyExitChild.exitCode, 2);
+
+  // 2. Large stderr output is bounded
+  const noisyChild = spawn(
+    process.execPath,
+    ['-e', 'process.stderr.write("boom-header\\n" + "x".repeat(16384)); process.exit(1);'],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  try {
+    await assert.rejects(
+      waitForServerReady(noisyChild, { readyText: 'listening on', timeoutMs: 5_000, maxStderrBytes: 256 }),
+      (err) => {
+        const idx = err.message.indexOf('\nstderr:\n');
+        assert.ok(idx !== -1, 'expected stderr section in error message');
+        const stderrSection = err.message.slice(idx + '\nstderr:\n'.length);
+        assert.ok(stderrSection.length <= 256, `expected stderr <= 256 chars, got ${stderrSection.length}`);
+        assert.ok(stderrSection.includes('boom-header'));
+        assert.ok(stderrSection.endsWith('...[truncated]'));
+        return true;
+      }
+    );
+  } finally {
+    await stopChild(noisyChild, { timeoutMs: 2_000 });
+  }
+
+  // 3. stopChild handles already-exited (by signal) and still-running children cleanly
+  const signaledChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolve) => {
+    signaledChild.once('exit', resolve);
+    signaledChild.kill('SIGKILL');
+  });
+  assert.equal(signaledChild.signalCode, 'SIGKILL');
+  await stopChild(signaledChild, { timeoutMs: 1_000 });
+
+  const runningChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await stopChild(runningChild, { timeoutMs: 2_000 });
+  assert.ok(runningChild.exitCode !== null || runningChild.signalCode !== null);
+
+  // 4. Bounded text buffer and Linux-only skip helper distinguish platforms
+  const buf = createBoundedTextBuffer(64);
+  buf.append('short message');
+  assert.equal(buf.truncated, false);
+  assert.equal(buf.format(), 'short message');
+
+  assert.equal(linuxServerSkipReason('linux'), false);
+  assert.equal(typeof linuxServerSkipReason('darwin'), 'string');
+  assert.match(linuxServerSkipReason('darwin'), /Linux-only/i);
+});
+
+test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE ticks', { skip: linuxServerSkipReason() }, async () => {
   const port = 43780 + Math.floor(Math.random() * 1000);
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'src', 'server.js')], {
     env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
@@ -136,19 +350,7 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
   });
 
   try {
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Server failed to start in time')), 10_000);
-      child.stdout.on('data', (d) => {
-        if (d.toString().includes('listening on')) {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-      child.once('exit', (code) => {
-        clearTimeout(timeout);
-        reject(new Error(`Server exited early with code ${code}`));
-      });
-    });
+    await waitForServerReady(child, { readyText: 'listening on', timeoutMs: 10_000 });
 
     // 1. Gzip + ETag + 304 on static asset
     const r1 = await httpGet(port, '/app.js?v=10', { 'Accept-Encoding': 'gzip' });
@@ -228,7 +430,6 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
       `delta tick (${tick.rawLen}B) should be smaller than equivalent full snapshot (${fullSize}B)`
     );
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((resolve) => child.once('exit', resolve));
+    await stopChild(child);
   }
 });

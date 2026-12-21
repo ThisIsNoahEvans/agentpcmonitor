@@ -1,4 +1,4 @@
-// Serialized, low-priority `du -sb` queue shared across storage and runner collectors.
+// Serialized, low-priority `du` queue shared across storage and runner collectors.
 // Running one `du` at a time under idle I/O + lowest CPU priority eliminates the
 // parallel I/O storms and multi-hundred-MB page-cache spikes caused by concurrent scans.
 import { execFile } from 'node:child_process';
@@ -11,66 +11,133 @@ const HAS_IONICE = fs.existsSync('/usr/bin/ionice');
 const HAS_NICE = fs.existsSync('/usr/bin/nice');
 const INTER_JOB_PAUSE_MS = 100;
 
-const highQueue = [];
-const lowQueue = [];
-const pendingByKey = new Map(); // key -> Promise<number>
-let running = false;
-
-function buildDuCommand(targetPath) {
-  if (HAS_IONICE && HAS_NICE) {
-    return { cmd: '/usr/bin/ionice', args: ['-c', '3', '/usr/bin/nice', '-n', '19', 'du', '-sb', targetPath] };
+export function buildDuCommand(
+  targetPath,
+  {
+    platform = process.platform,
+    hasIonice = HAS_IONICE,
+    hasNice = HAS_NICE,
+  } = {}
+) {
+  // Linux GNU `du` supports `-sb` (apparent size in bytes); macOS/BSD `du` rejects `-b`,
+  // so use POSIX `-sk` (1024-byte blocks, overriding BLOCKSIZE) on non-Linux hosts.
+  const isLinux = platform === 'linux';
+  const duArgs = isLinux ? ['-sb', '--', targetPath] : ['-sk', '--', targetPath];
+  const unitMultiplier = isLinux ? 1 : 1024;
+  if (hasIonice && hasNice) {
+    return {
+      cmd: '/usr/bin/ionice',
+      args: ['-c', '3', '/usr/bin/nice', '-n', '19', 'du', ...duArgs],
+      unitMultiplier,
+    };
   }
-  if (HAS_NICE) {
-    return { cmd: '/usr/bin/nice', args: ['-n', '19', 'du', '-sb', targetPath] };
+  if (hasNice) {
+    return {
+      cmd: '/usr/bin/nice',
+      args: ['-n', '19', 'du', ...duArgs],
+      unitMultiplier,
+    };
   }
-  return { cmd: 'du', args: ['-sb', targetPath] };
+  return { cmd: 'du', args: duArgs, unitMultiplier };
 }
 
-async function execDu(targetPath, timeoutMs) {
-  const { cmd, args } = buildDuCommand(targetPath);
-  try {
-    const { stdout } = await execFileAsync(cmd, args, { timeout: timeoutMs });
-    const first = stdout.trim().split(/\s+/)[0];
-    return Number(first) || 0;
-  } catch {
-    return 0;
-  }
+export function parseDuOutput(stdout, unitMultiplier = 1) {
+  const match = String(stdout ?? '').trim().match(/^(\d+)(?:\s|$)/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return value * unitMultiplier;
 }
 
-async function drain() {
-  if (running) return;
-  running = true;
-  try {
-    while (highQueue.length || lowQueue.length) {
-      const job = highQueue.shift() || lowQueue.shift();
-      try {
-        const bytes = await execDu(job.targetPath, job.timeoutMs);
-        job.resolve(bytes);
-      } catch {
-        job.resolve(0);
-      } finally {
-        pendingByKey.delete(job.key);
+export async function execDu(
+  targetPath,
+  {
+    timeoutMs = 30_000,
+    platform = process.platform,
+    hasIonice = HAS_IONICE,
+    hasNice = HAS_NICE,
+    execFileFn = execFileAsync,
+  } = {}
+) {
+  const { cmd, args, unitMultiplier } = buildDuCommand(targetPath, {
+    platform,
+    hasIonice,
+    hasNice,
+  });
+  const { stdout } = await execFileFn(cmd, args, { timeout: timeoutMs });
+  const bytes = parseDuOutput(stdout, unitMultiplier);
+  if (bytes === null) {
+    const err = new Error(`Unexpected du output for ${targetPath}`);
+    err.code = 'EDU_PARSE';
+    err.stdout = stdout;
+    throw err;
+  }
+  return bytes;
+}
+
+export function createDuQueue({
+  platform = process.platform,
+  hasIonice = HAS_IONICE,
+  hasNice = HAS_NICE,
+  execFileFn = execFileAsync,
+  interJobPauseMs = INTER_JOB_PAUSE_MS,
+  onError = null,
+} = {}) {
+  const highQueue = [];
+  const lowQueue = [];
+  const pendingByKey = new Map(); // key -> Promise<number>
+  let running = false;
+
+  async function drain() {
+    if (running) return;
+    running = true;
+    try {
+      while (highQueue.length || lowQueue.length) {
+        const job = highQueue.shift() || lowQueue.shift();
+        try {
+          const bytes = await execDu(job.targetPath, {
+            timeoutMs: job.timeoutMs,
+            platform,
+            hasIonice,
+            hasNice,
+            execFileFn,
+          });
+          job.resolve(bytes);
+        } catch (err) {
+          if (typeof onError === 'function') {
+            try {
+              onError(err, job.targetPath);
+            } catch {}
+          }
+          job.resolve(0);
+        } finally {
+          pendingByKey.delete(job.key);
+        }
+        if (interJobPauseMs > 0 && (highQueue.length || lowQueue.length)) {
+          await new Promise((r) => setTimeout(r, interJobPauseMs));
+        }
       }
-      if (highQueue.length || lowQueue.length) {
-        await new Promise((r) => setTimeout(r, INTER_JOB_PAUSE_MS));
-      }
+    } finally {
+      running = false;
     }
-  } finally {
-    running = false;
   }
-}
 
-export function queueDuBytes(targetPath, { priority = 'low', timeoutMs = 30_000 } = {}) {
-  const key = targetPath;
-  const existing = pendingByKey.get(key);
-  if (existing) return existing;
+  return function queueDuBytes(targetPath, { priority = 'low', timeoutMs = 30_000 } = {}) {
+    const key = targetPath;
+    const existing = pendingByKey.get(key);
+    if (existing) return existing;
 
-  const promise = new Promise((resolve) => {
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    pendingByKey.set(key, promise);
     const job = { key, targetPath, timeoutMs, resolve };
     if (priority === 'high') highQueue.push(job);
     else lowQueue.push(job);
     drain();
-  });
-  pendingByKey.set(key, promise);
-  return promise;
+    return promise;
+  };
 }
+
+export const queueDuBytes = createDuQueue();
