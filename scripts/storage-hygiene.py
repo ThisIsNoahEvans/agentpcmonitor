@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -52,17 +53,31 @@ def load_dotenv() -> None:
         os.environ[key] = val
 
 
-load_dotenv()
+HYGIENE_HOME_ENV = os.environ.get("APM_HYGIENE_HOME", "").strip()
+ISOLATED_HYGIENE_HOME = bool(HYGIENE_HOME_ENV)
 
-HOME = Path.home()
-T3_HOME = Path(os.environ.get("T3CODE_HOME") or (HOME / ".t3")).expanduser()
-WORKTREES_ROOT = T3_HOME / "worktrees"
-RUNNERS_ROOT = Path(os.environ.get("APM_RUNNERS_DIR") or (HOME / "actions-runner")).expanduser()
-T3_TMP = Path(os.environ.get("APM_T3_TMP_DIR") or "/var/tmp/t3-tmp").expanduser()
+if not ISOLATED_HYGIENE_HOME:
+    load_dotenv()
+
+if ISOLATED_HYGIENE_HOME:
+    HOME = Path(HYGIENE_HOME_ENV).expanduser()
+    T3_HOME = HOME / ".t3"
+    WORKTREES_ROOT = T3_HOME / "worktrees"
+    RUNNERS_ROOT = HOME / "actions-runner"
+    T3_TMP = HOME / "t3-tmp"
+    GO_CACHE = HOME / "go-cache"
+    NPM_CACACHE = HOME / ".npm" / "_cacache"
+else:
+    HOME = Path.home()
+    T3_HOME = Path(os.environ.get("T3CODE_HOME") or (HOME / ".t3")).expanduser()
+    WORKTREES_ROOT = T3_HOME / "worktrees"
+    RUNNERS_ROOT = Path(os.environ.get("APM_RUNNERS_DIR") or (HOME / "actions-runner")).expanduser()
+    T3_TMP = Path(os.environ.get("APM_T3_TMP_DIR") or "/var/tmp/t3-tmp").expanduser()
+    GO_CACHE = Path(os.environ.get("APM_GO_CACHE_DIR") or "/var/tmp/go-cache").expanduser()
+    NPM_CACACHE = HOME / ".npm" / "_cacache"
+
 CLAUDE_TMP = T3_TMP / f"claude-{os.getuid()}"
 NODE_COMPILE_CACHE = T3_TMP / "node-compile-cache"
-GO_CACHE = Path(os.environ.get("APM_GO_CACHE_DIR") or "/var/tmp/go-cache").expanduser()
-NPM_CACACHE = HOME / ".npm" / "_cacache"
 
 RUNNER_WORK_RESERVED = {"_actions", "_PipelineMapping", "_temp", "_tool", "_update"}
 TOOL_PRUNE_DISK_PCT = 80.0
@@ -70,20 +85,41 @@ DIAG_RETENTION_DAYS = 14
 
 
 def dir_size(path: Path) -> int:
-    total = 0
-    if not path.exists():
+    try:
+        st = os.lstat(path)
+    except OSError:
         return 0
-    if path.is_file() or path.is_symlink():
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_size
+
+    root_dev = st.st_dev
+    total = 0
+    stack = [os.fspath(path)]
+    visited_dirs: set[tuple[int, int]] = {(st.st_dev, st.st_ino)}
+
+    while stack:
+        current = stack.pop()
         try:
-            return path.lstat().st_size
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            total += entry.stat(follow_symlinks=False).st_size
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            dir_st = entry.stat(follow_symlinks=False)
+                            if dir_st.st_dev != root_dev:
+                                continue
+                            key = (dir_st.st_dev, dir_st.st_ino)
+                            if key not in visited_dirs:
+                                visited_dirs.add(key)
+                                stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
         except OSError:
-            return 0
-    for root, _, files in os.walk(path):
-        for f in files:
-            try:
-                total += os.lstat(os.path.join(root, f)).st_size
-            except OSError:
-                pass
+            pass
     return total
 
 
@@ -161,12 +197,20 @@ def get_installed_runner_version(runner_dir: Path) -> tuple[int, ...] | None:
 
 def get_existing_encoded_worktrees() -> set[str]:
     encoded = set()
-    if WORKTREES_ROOT.is_dir():
-        for proj in WORKTREES_ROOT.iterdir():
-            if not proj.is_dir():
+    if WORKTREES_ROOT.is_dir() and not WORKTREES_ROOT.is_symlink():
+        try:
+            projs = list(WORKTREES_ROOT.iterdir())
+        except OSError:
+            return encoded
+        for proj in projs:
+            if proj.is_symlink() or not proj.is_dir():
                 continue
-            for wt in proj.iterdir():
-                if wt.is_dir():
+            try:
+                wts = list(proj.iterdir())
+            except OSError:
+                continue
+            for wt in wts:
+                if not wt.is_symlink() and wt.is_dir():
                     enc = str(wt).replace("/", "-").replace(".", "-")
                     encoded.add(enc)
     return encoded
@@ -349,6 +393,8 @@ def clean_docker(
     procs: list[tuple[int, str]],
     actions: list[dict],
 ) -> int:
+    if ISOLATED_HYGIENE_HOME:
+        return 0
     if not shutil.which("docker"):
         return 0
     if any_runner_busy(procs):
@@ -382,17 +428,17 @@ def run_hygiene(dry_run: bool = False) -> dict:
     total_freed = 0
 
     # 1. Orphaned claude-1000 worktree temp directories
-    if CLAUDE_TMP.is_dir():
+    if CLAUDE_TMP.is_dir() and not CLAUDE_TMP.is_symlink():
         prefix = str(WORKTREES_ROOT).replace("/", "-").replace(".", "-") + "-"
         for entry in CLAUDE_TMP.iterdir():
-            if not entry.name.startswith(prefix) or not entry.is_dir():
+            if entry.is_symlink() or not entry.name.startswith(prefix) or not entry.is_dir():
                 continue
             if entry.name in existing_wts:
                 continue
             if has_process(cmds, entry.name):
                 continue
             try:
-                age_sec = now - entry.stat().st_mtime
+                age_sec = now - entry.lstat().st_mtime
             except OSError:
                 continue
             if age_sec < 1800:
@@ -404,7 +450,7 @@ def run_hygiene(dry_run: bool = False) -> dict:
             actions.append({"category": "orphaned-claude-tmp", "path": str(entry), "bytes": sz})
 
     # 2. Stale node-compile-cache files (>24h old)
-    if NODE_COMPILE_CACHE.is_dir():
+    if NODE_COMPILE_CACHE.is_dir() and not NODE_COMPILE_CACHE.is_symlink():
         ncc_freed = 0
         for root, dirs, files in os.walk(NODE_COMPILE_CACHE, topdown=False):
             for f in files:
@@ -432,7 +478,17 @@ def run_hygiene(dry_run: bool = False) -> dict:
             })
 
     # 3. Stale top-level /var/tmp/t3-tmp entries (>7 days old)
-    keep_names = {"claude-1000", "node-compile-cache", "tsx-1000", "gh-cli-cache", "playwright-transform-cache-1000"}
+    uid = os.getuid()
+    keep_names = {
+        "claude-1000",
+        CLAUDE_TMP.name,
+        "node-compile-cache",
+        "tsx-1000",
+        f"tsx-{uid}",
+        "gh-cli-cache",
+        "playwright-transform-cache-1000",
+        f"playwright-transform-cache-{uid}",
+    }
     if T3_TMP.is_dir():
         for entry in T3_TMP.iterdir():
             if entry.name in keep_names:
