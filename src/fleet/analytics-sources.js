@@ -1,5 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { getProviderAccounts } from '../collectors/providers.js';
+import { scanProviderStores } from './analytics-provider-stores.js';
 import { readLinesFrom } from '../collectors/lineReader.js';
 
 export const DAY = 86_400_000;
@@ -92,18 +94,26 @@ async function readSession(file, provider, since) {
   return entry.records.values();
 }
 
-export async function scanSessions(accounts, since) {
+export async function scanSessions(accounts, since, { loadAccounts = getProviderAccounts } = {}) {
+  // Older collectors pass only allowed accounts. Discover denied aliases too,
+  // without adding any newly discovered allowed accounts to this scan.
+  const deniedAccounts = (await loadAccounts()).filter((account) => account.usageAccess === 'denied');
+  const scanAccounts = [...accounts, ...deniedAccounts];
   const roots = new Map();
-  for (const account of accounts) {
+  const denied = new Set();
+  for (const account of scanAccounts) {
     const dir = { claude: 'projects', codex: 'sessions' }[account.kind];
-    if (dir && account.homeDir) roots.set(path.join(account.homeDir, dir), account.provider);
+    if (!dir || !account.homeDir) continue;
+    const root = path.resolve(account.homeDir, dir);
+    if (account.usageAccess === 'denied') denied.add(root);
+    roots.set(root, account.provider);
   }
-  const records = [];
-  const sources = [];
+  const { records, sources } = await scanProviderStores(scanAccounts, since);
   const live = new Set();
   for (const [root, provider] of roots) {
-    const coverage = { provider, incomplete: false };
+    const coverage = { provider, incomplete: denied.has(root) };
     sources.push(coverage);
+    if (coverage.incomplete) continue;
     for await (const file of logFiles(root, coverage)) {
       live.add(JSON.stringify([provider, file]));
       try {
@@ -113,4 +123,23 @@ export async function scanSessions(accounts, since) {
   }
   for (const key of cache.keys()) if (!live.has(key)) cache.delete(key);
   return { records, sources };
+}
+
+export const ANALYTICS_MAX_BYTES = 256 * 1024;
+
+// Records arrive newest first. Budget the envelope and account metadata before
+// retaining a prefix of records, and reserve room for the truncation flag.
+export function fitAnalyticsPayload(payload) {
+  if (Buffer.byteLength(JSON.stringify(payload)) <= ANALYTICS_MAX_BYTES) return payload;
+  const result = { ...payload, truncated: true, records: [], accounts: [], sources: [] };
+  let remaining = ANALYTICS_MAX_BYTES - Buffer.byteLength(JSON.stringify(result));
+  for (const field of ['sources', 'accounts', 'records']) {
+    for (const item of payload[field]) {
+      const bytes = Buffer.byteLength(JSON.stringify(item)) + Number(result[field].length > 0);
+      if (bytes > remaining) break;
+      result[field].push(item);
+      remaining -= bytes;
+    }
+  }
+  return result;
 }

@@ -140,7 +140,7 @@ export async function parseCodexFile(file) {
 }
 
 // Antigravity stores conversation -> workspace_uris in conversation_summaries.db.
-export function loadAntigravityWorkspaces(dbPath) {
+export function loadAntigravityWorkspaces(dbPath, { strict = false } = {}) {
   const map = new Map();
   const parents = new Map();
   let db;
@@ -168,8 +168,8 @@ export function loadAntigravityWorkspaces(dbPath) {
         cur = parents.get(cur);
       }
     }
-  } catch {
-    // DB missing or unreadable
+  } catch (error) {
+    if (strict) throw error;
   } finally {
     try { db?.close(); } catch { /* ignore */ }
   }
@@ -178,11 +178,12 @@ export function loadAntigravityWorkspaces(dbPath) {
 
 // Antigravity transcripts record per-step model calls (PLANNER_RESPONSE and CHECKPOINT
 // compactions); input_tokens excludes cache_read_tokens. Keyed by convId + step_index.
-export async function parseAntigravityFrom(file, byId = new Map(), offset = 0, { convId = null, cwd = null } = {}) {
+export async function parseAntigravityFrom(file, byId = new Map(), offset = 0, { convId = null, cwd = null, includeMetadata = false } = {}) {
   const idPrefix = convId || file;
   const end = await readLinesFrom(file, offset, (line) => {
     let o;
     try { o = JSON.parse(line); } catch { return; }
+    if (!o || typeof o !== 'object') return;
     if (o.input_tokens == null && o.output_tokens == null && o.cache_read_tokens == null && o.cache_write_tokens == null) return;
     const ts = Date.parse(o.created_at);
     if (!Number.isFinite(ts)) return;
@@ -192,8 +193,11 @@ export async function parseAntigravityFrom(file, byId = new Map(), offset = 0, {
     const cacheWrite = nonNeg(o.cache_write_tokens);
     if (input === null || output === null || cacheRead === null || cacheWrite === null) return;
     if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return;
+    if (includeMetadata && (!Number.isSafeInteger(o.step_index) || o.step_index < 0)) return;
     const step = o.step_index != null ? o.step_index : byId.size;
-    byId.set(`antigravity:${idPrefix}:${step}`, { ts, cwd, input, output, cacheRead, cacheWrite });
+    const record = { ts, cwd, input, output, cacheRead, cacheWrite };
+    if (includeMetadata) Object.assign(record, { session: convId, model: o.model ?? null });
+    byId.set(`antigravity:${idPrefix}:${step}`, record);
   }, { needles: [AG_INPUT_KEY, AG_OUTPUT_KEY, AG_CACHE_KEY, AG_CACHE_WRITE_KEY] });
   return { byId, offset: end };
 }
@@ -205,17 +209,18 @@ export async function parseAntigravityFile(file, opts = {}) {
 
 // OpenCode stores per-assistant-message token totals in SQLite. Reasoning tokens are
 // separate from output tokens; child subagent sessions keep distinct messages with no rollup.
-export function parseOpenCodeDb(dbPath, sinceMs = 0) {
+export function parseOpenCodeDb(dbPath, sinceMs = 0, { includeMetadata = false } = {}) {
   const records = new Map();
   let db;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 2000');
     const rows = db.prepare(`
-      SELECT m.id, m.time_created, m.data, s.directory
+      SELECT m.id, m.session_id, m.time_created, m.data, s.directory
       FROM message m
       LEFT JOIN session s ON s.id = m.session_id
       WHERE m.time_created >= ?
+        AND json_valid(m.data)
         AND json_extract(m.data, '$.role') = 'assistant'
         AND json_extract(m.data, '$.tokens') IS NOT NULL
     `).all(sinceMs);
@@ -235,7 +240,9 @@ export function parseOpenCodeDb(dbPath, sinceMs = 0) {
       const ts = Number.isFinite(d.time?.completed) ? d.time.completed : Number.isFinite(d.time?.created) ? d.time.created : r.time_created;
       if (!Number.isFinite(ts) || ts < sinceMs) continue;
       const cwd = d.path?.cwd || r.directory || null;
-      records.set(`opencode:${r.id}`, { ts, cwd, input, output, cacheRead, cacheWrite });
+      const record = { ts, cwd, input, output, cacheRead, cacheWrite };
+      if (includeMetadata) Object.assign(record, { session: r.session_id, model: d.modelID ?? null });
+      records.set(`opencode:${r.id}`, record);
     }
   } finally {
     try { db?.close(); } catch { /* ignore */ }
@@ -246,14 +253,14 @@ export function parseOpenCodeDb(dbPath, sinceMs = 0) {
 // Cursor Agent SDK stores per-run usage_json in sdk-agent-store/*/index.db.
 // inputTokens includes cacheReadTokens (and cacheWriteTokens when input + output === total);
 // reasoningTokens is already included in outputTokens.
-export function parseCursorDb(dbPath, sinceMs = 0) {
+export function parseCursorDb(dbPath, sinceMs = 0, { includeMetadata = false } = {}) {
   const records = new Map();
   let db;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 2000');
     const rows = db.prepare(`
-      SELECT r.run_id, r.usage_json, r.created_at, r.updated_at, r.finished_at, a.workspace_ref
+      SELECT r.run_id, r.agent_id, r.usage_json, r.created_at, r.updated_at, r.finished_at, a.workspace_ref
       FROM runs r
       JOIN agents a ON a.agent_id = r.agent_id
       WHERE r.usage_json IS NOT NULL
@@ -280,7 +287,9 @@ export function parseCursorDb(dbPath, sinceMs = 0) {
       if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) continue;
       const ts = Date.parse(r.finished_at || r.updated_at || r.created_at);
       if (!Number.isFinite(ts) || ts < sinceMs) continue;
-      records.set(`cursor:${r.run_id}`, { ts, cwd: r.workspace_ref || null, input, output, cacheRead, cacheWrite });
+      const record = { ts, cwd: r.workspace_ref || null, input, output, cacheRead, cacheWrite };
+      if (includeMetadata) Object.assign(record, { session: r.agent_id, model: u.model ?? null });
+      records.set(`cursor:${r.run_id}`, record);
     }
   } finally {
     try { db?.close(); } catch { /* ignore */ }
