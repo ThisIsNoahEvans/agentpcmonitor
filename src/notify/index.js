@@ -5,6 +5,7 @@ import { closeAgentEventsDb, collectAgentEvents } from '../collectors/agentEvent
 import { cleanQuietHours, isValidTimeZone, planDelivery, snoozeUntil, suppressionReason } from './delivery.js';
 import { createEngine } from './engine.js';
 import { buildDigest, dueRun, parseTime, validTimeZone } from './digest.js';
+import { fleetDigestLines, registerLegacyDigest } from './fleetBridge.js';
 import { CATEGORIES } from './rules.js';
 import { readJson, writeJson } from './store.js';
 import { getThresholdOverrides, setThresholdOverrides, THRESHOLDS, validateThresholds } from './thresholds.js';
@@ -82,8 +83,14 @@ export async function createNotifier({ onAlerts } = {}) {
 
   function digestMessage(now) {
     const delta = diskUsedBytes != null && digestState.diskUsedBytes != null ? diskUsedBytes - digestState.diskUsedBytes : null;
-    return buildDigest(history, { now, diskDeltaBytes: delta });
+    const base = buildDigest(history, { now, diskDeltaBytes: delta });
+    // Other machines ride in this digest, so the fleet never sends a second morning message.
+    const fleet = fleetDigestLines(now);
+    if (!fleet.length) return base;
+    if (!base) return { title: 'Daily digest', body: fleet.join('\n'), tag: 'digest', urgent: false, alertCount: 0 };
+    return { ...base, body: `${base.body}\n${fleet.join('\n')}` };
   }
+  registerLegacyDigest(() => Boolean(digestTime) && devices.some((d) => d.categories.includes('digest')));
 
   async function digestTick(now = Date.now()) {
     if (!digestTime || !devices.length) return;
@@ -212,5 +219,5 @@ export async function createNotifier({ onAlerts } = {}) {
     return null;
   }
 
-  return { observe, handle, digestTick, close: () => { clearInterval(digestTimer); closeAgentEventsDb(); } };
+  return { observe, handle, digestTick, close: () => { clearInterval(digestTimer); registerLegacyDigest(null); closeAgentEventsDb(); } };
 }
