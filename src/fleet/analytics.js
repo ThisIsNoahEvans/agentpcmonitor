@@ -5,7 +5,7 @@ import { expandHome } from '../env.js';
 import { getProviderAccounts } from '../collectors/providers.js';
 import { collectProviderLimits } from '../collectors/limits.js';
 import { buildResolver } from '../collectors/usageCore.js';
-import { DAY, TOKEN_FIELDS, jsonObject, lookup, scanSessions } from './analytics-sources.js';
+import { DAY, TOKEN_FIELDS, fitAnalyticsPayload, jsonObject, lookup, scanSessions } from './analytics-sources.js';
 import { collectLinks, indexLinks } from './analytics-attribution.js';
 
 const MINUTE = 60_000;
@@ -32,11 +32,8 @@ function projectResolver() {
 
 async function collectUsage(now) {
   const configured = await getProviderAccounts();
-  const accounts = configured.filter((a) => a.usageAccess !== 'denied');
-  const denied = configured.filter((a) => a.usageAccess === 'denied' && a.homeDir);
-  // A shared local log directory cannot isolate events belonging to a denied instance.
-  const allowed = accounts.filter((a) => !denied.some((b) => a.kind === b.kind && a.homeDir === b.homeDir));
-  const { records, sources } = await scanSessions(allowed, now - 31 * DAY);
+  // The full configured list lets the scanner block shared stores of denied instances and report the gap.
+  const { records, sources } = await scanSessions(configured, now - 31 * DAY);
   const resolve = projectResolver();
   const recent = records.sort((a, b) => b.ts - a.ts);
   const kept = recent.slice(0, MAX_RECORDS);
@@ -62,13 +59,18 @@ export async function collect({ pc, now }) {
   if (pending) await pending;
   const aliases = jsonObject(process.env.ANALYTICS_ACCOUNT_GROUPS);
   const limits = pc.limits ?? collectProviderLimits();
-  return { ...cached, accounts: (limits?.accounts ?? []).map((account) => ({
+  const payload = fitAnalyticsPayload({ ...cached, accounts: (limits?.accounts ?? []).map((account) => ({
     id: account.id, provider: account.provider, label: account.label,
     group: typeof lookup(aliases, account.id) === 'string' ? aliases[account.id] : null,
     at: account.updatedAt, stale: account.stale,
     sessionUsedPct: account.sessionUsedPct, sessionResetsAt: account.sessionResetsAt,
     weeklyUsedPct: account.weeklyUsedPct, weeklyResetsAt: account.weeklyResetsAt,
-  })) };
+  })) });
+  // The byte budget may have dropped older records; their session links are no longer useful.
+  const links = payload.attribution?.links;
+  if (!links) return payload;
+  const sessions = new Set(payload.records.map((r) => `${r.provider}/${r.session}`));
+  return { ...payload, attribution: { ...payload.attribution, links: links.filter((l) => sessions.has(`${l.provider}/${l.session}`)) } };
 }
 
 function validRate(rate) {

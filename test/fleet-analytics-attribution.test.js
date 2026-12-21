@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -49,8 +50,8 @@ test('links Claude and Codex sessions to stable T3 threads, issues and merged PR
   const fx = fixture([
     { id: 't1', title: 'Fix sync', payload: { issues: [issue(65)], pullRequests: [merged(70)] } },
     { id: 't2', title: 'Open work', payload: { issues: [], pullRequests: [{ ...merged(71), snapshot: { state: 'open' } }] } },
-  ], [['claudeAgent', 't1', 'claude-session'], ['codex', 't2', 'codex-session'], ['cursor', 't1', 'cursor-session']]);
-  const report = linksFor(fx, 'Claude/claude-session', 'Codex/codex-session', 'Codex/unknown', 'Cursor/cursor-session');
+  ], [['claudeAgent', 't1', 'claude-session'], ['codex', 't2', 'codex-session'], ['grok', 't1', 'grok-session']]);
+  const report = linksFor(fx, 'Claude/claude-session', 'Codex/codex-session', 'Codex/unknown', 'Grok/grok-session');
   assert.equal(report.readable, true);
   assert.deepEqual(report.links.map(({ session, thread, title, task, pr }) => ({ session, thread, title, task, pr })), [
     { session: 'claude-session', thread: 't1', title: 'Fix sync', task: 'owner/repo#65', pr: 'Owner/Repo#70' },
@@ -204,4 +205,83 @@ test('breakdowns are capped and report omitted rows', () => {
 
 test('indexLinks ignores malformed reports', () => {
   assert.equal(indexLinks([null, 'x', [{}, { provider: 1 }, null]]).size, 0);
+});
+
+// Collector integration: runs the real collect() against an isolated T3 home so the
+// scanner, project resolver, attribution lookup and transport budget all participate.
+function collectIn(dir, script) {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { collect } from ${JSON.stringify(new URL('../src/fleet/analytics.js', import.meta.url).href)};
+    import { ANALYTICS_MAX_BYTES } from ${JSON.stringify(new URL('../src/fleet/analytics-sources.js', import.meta.url).href)};
+    const out = await collect({ pc: { limits: { accounts: [] } }, now: Date.now() });
+    ${script}`], { env: { ...process.env, T3CODE_HOME: dir, HOME: dir, T3_STATE_DB: '' }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function t3Home(dir, instances, threadRows) {
+  mkdirSync(path.join(dir, 'userdata'), { recursive: true });
+  writeFileSync(path.join(dir, 'userdata', 'settings.json'), JSON.stringify({ providerInstances: instances }));
+  const db = new DatabaseSync(path.join(dir, 'userdata', 'statev2.sqlite'));
+  db.exec(`CREATE TABLE projection_projects (project_id TEXT, title TEXT, workspace_root TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, driver TEXT, payload_json TEXT)`);
+  threadRows.forEach(({ id, session, title, payload }, i) => {
+    db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)').run(id, 'p', title, JSON.stringify(payload));
+    db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?)').run(`pt${i}`, id, 'claudeAgent',
+      JSON.stringify({ nativeThreadRef: { driver: 'claudeAgent', nativeId: session, strength: 'strong' } }));
+  });
+  db.close();
+}
+
+function writeSessions(dir, sessions) {
+  const projects = path.join(dir, 'claude', 'projects', 'p');
+  mkdirSync(projects, { recursive: true });
+  for (const [session, { from, count }] of Object.entries(sessions)) {
+    const lines = Array.from({ length: count }, (_, i) => JSON.stringify({
+      type: 'assistant', sessionId: session, cwd: '/work', timestamp: new Date(from + i * 1000).toISOString(),
+      message: { id: `${session}-${i}`, model: 'claude-test', usage: { input_tokens: 10 + i, output_tokens: 1 } },
+    }));
+    writeFileSync(path.join(projects, `${session}.jsonl`), `${lines.join('\n')}\n`);
+  }
+}
+
+test('collector attaches links, fits the transport budget and drops links for truncated records', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'collect-root-'));
+  try {
+    const start = Date.now() - 2 * DAY;
+    // 'old' events are the oldest and fall outside the 4,000-record and byte budgets.
+    writeSessions(root, { old: { from: start, count: 2500 }, recent: { from: start + 3 * 3_600_000, count: 3000 } });
+    t3Home(root, { claudeAgent: { driver: 'claudeAgent', config: { homePath: path.join(root, 'claude') } } }, [
+      { id: 'thread-old', session: 'old', title: 'Old work', payload: { issues: [issue(1)] } },
+      { id: 'thread-recent', session: 'recent', title: 'Recent work', payload: { issues: [issue(2)], pullRequests: [merged(3)] } },
+    ]);
+    const { out, bytes, max } = collectIn(root, 'console.log(JSON.stringify({ out, bytes: Buffer.byteLength(JSON.stringify(out)), max: ANALYTICS_MAX_BYTES }));');
+    assert.ok(bytes <= max, `payload ${bytes} exceeds ${max}`);
+    assert.equal(out.truncated, true);
+    const sessions = new Set(out.records.map((r) => r.session));
+    assert.ok(sessions.has('recent'));
+    assert.equal(sessions.has('old'), false);
+    assert.deepEqual(out.attribution.links.map((l) => [l.session, l.thread, l.task, l.pr]),
+      [['recent', 'thread-recent', 'owner/repo#2', 'Owner/Repo#3']]);
+    assert.equal(out.attribution.readable, true);
+    const report = summarize([{ id: 'a', status: 'online', extensions: { analytics: { ...out, at: Date.now() } } }], Date.now());
+    assert.equal(report.breakdowns.thread[0].name, 'Recent work');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('collector blocks log stores shared with a denied provider instance and leaves sessions unknown', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'collect-denied-'));
+  try {
+    const shared = path.join(root, 'claude');
+    writeSessions(root, { shared: { from: Date.now() - 3_600_000, count: 5 } });
+    t3Home(root, {
+      claudeAgent: { driver: 'claudeAgent', config: { homePath: shared } },
+      claude_2: { driver: 'claudeAgent', usageAccess: 'denied', config: { homePath: shared } },
+    }, [{ id: 'thread-shared', session: 'shared', title: 'Shared', payload: { issues: [issue(2)] } }]);
+    const out = collectIn(root, 'console.log(JSON.stringify(out));');
+    assert.deepEqual(out.records, []);
+    assert.equal(out.sources.some((source) => source.provider === 'Claude' && source.incomplete), true);
+    assert.deepEqual(out.attribution.links, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

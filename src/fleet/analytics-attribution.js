@@ -8,9 +8,13 @@ import { expandHome } from '../env.js';
 // provider session ids, linked tracker issues and the PR snapshots T3 already synced.
 // Anything that cannot be tied to exactly one thread, task or merged PR stays unknown.
 
-export const DRIVERS = { claudeAgent: 'Claude', codex: 'Codex' };
-const MAX_LINKS = 1500;
-const MAX_TITLE = 120;
+// T3 driver -> provider name used on log records. Native ids of these drivers are the
+// session ids found in each provider's own store.
+export const DRIVERS = { claudeAgent: 'Claude', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor', opencode: 'OpenCode' };
+const MAX_LINKS = 400;
+// Links share the analytics transport budget with the usage records, so keep them small.
+export const MAX_LINK_BYTES = 48 * 1024;
+const MAX_TITLE = 80;
 const FUTURE_SKEW = 5 * 60_000;
 
 function parse(json) {
@@ -139,7 +143,15 @@ export function buildLinks({ rows, threads, sessions, now }) {
       ambiguous: [tasks.length > 1 && 'task', merged.length > 1 && 'pr'].filter(Boolean),
     });
   }
-  return { links: links.slice(0, MAX_LINKS), truncated: links.length > MAX_LINKS, ambiguous, unlinked };
+  // Sessions arrive newest first, so the oldest links are the ones dropped.
+  const kept = [];
+  let bytes = 0;
+  for (const link of links.slice(0, MAX_LINKS)) {
+    bytes += Buffer.byteLength(JSON.stringify(link)) + 1;
+    if (bytes > MAX_LINK_BYTES) break;
+    kept.push(link);
+  }
+  return { links: kept, truncated: kept.length < links.length, ambiguous, unlinked };
 }
 
 function readThreads(db) {
