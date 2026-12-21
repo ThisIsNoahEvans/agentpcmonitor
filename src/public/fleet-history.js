@@ -67,10 +67,19 @@ export function recommend(pcs, { os = '', tool = '', freeGiB = 10 } = {}) {
     } else reasons.push('CPU load unknown');
 
     const memory = pc.memory;
-    const pressure = normalize(memory?.pressure);
+    const observedPressure = memory?.pressure;
+    const pressure = normalize(observedPressure);
     if (['normal', 'moderate', 'high', 'critical', 'warning', 'low'].includes(pressure)) {
       reasons.push(`Memory pressure ${pressure}`);
       score += { low: 20, normal: 20, moderate: 5, warning: 0, high: -10, critical: -25 }[pressure];
+    } else if (pct(observedPressure?.someAvg10Pct)) {
+      const some = observedPressure.someAvg10Pct;
+      const full = observedPressure.fullAvg10Pct;
+      reasons.push(`Memory contention ${some}% over 10s${pct(full) ? `, ${full}% full stall` : ''}`);
+      score += 20 - Math.min(45, some * 2 + (pct(full) ? full * 3 : 0));
+    } else if (pct(observedPressure?.freePct)) {
+      reasons.push(`Memory pressure reading ${observedPressure.freePct}% free`);
+      score += observedPressure.freePct / 5;
     } else if (finite(memory?.used) && memory.total > 0 && pct(100 * memory.used / memory.total)) {
       const used = 100 * memory.used / memory.total;
       reasons.push(`${Math.round(used)}% RAM used; pressure unknown`);
@@ -81,6 +90,9 @@ export function recommend(pcs, { os = '', tool = '', freeGiB = 10 } = {}) {
     if (['fair', 'serious', 'critical', 'hot', 'throttled'].includes(thermal)) {
       reasons.push(`Thermal pressure ${thermal}`);
       score -= thermal === 'fair' ? 5 : 20;
+    } else if (pct(pc.thermal?.speedLimitPct) && pc.thermal.speedLimitPct < 100) {
+      reasons.push(`CPU speed limited to ${pc.thermal.speedLimitPct}%`);
+      score -= (100 - pc.thermal.speedLimitPct) / 2;
     }
 
     if (Array.isArray(pc.threads)) {

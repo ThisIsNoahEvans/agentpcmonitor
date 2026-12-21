@@ -39,6 +39,12 @@ test('recommendations rank live workload fit and explain exclusions and unknowns
   assert.match(results.find(({ pc }) => pc === limited).reasons[0], /allowance exhausted/);
   const stale = machine('stale limits', { limits: { accounts: [{ provider: 'Codex', stale: true, limitReached: true }] } });
   assert.ok(recommend([stale], { tool: 'codex' })[0].reasons.includes('Provider allowance unknown'));
+  const linux = machine('Linux PSI', { memory: { pressure: { someAvg10Pct: 18, fullAvg10Pct: 4 } } });
+  const mac = machine('Mac pressure', {
+    memory: { pressure: { freePct: 25 } }, thermal: { speedLimitPct: 80 },
+  });
+  assert.match(recommend([linux])[0].reasons.join(' '), /Memory contention 18% over 10s, 4% full stall/);
+  assert.match(recommend([mac])[0].reasons.join(' '), /25% free.*CPU speed limited to 80%/);
 });
 
 class Element {
