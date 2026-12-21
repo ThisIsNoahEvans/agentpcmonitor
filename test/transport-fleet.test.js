@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -106,7 +108,11 @@ test('fleet modules: absent files are skipped, broken ones are reported', async 
   const ok = await loadFleetModules({ dir: path.join(fixtures, 'fleet-ok'), log: (m) => logs.push(m) });
   assert.deepEqual([...ok.modules.keys()], ['health', 'management']);
   assert.deepEqual(ok.errors, {});
-  const broken = await loadFleetModules({ dir: path.join(fixtures, 'fleet-broken'), log: (m) => logs.push(m) });
+  // Written at runtime: a throwing file under test/ would be run by node --test discovery.
+  const brokenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'apm-fleet-broken-'));
+  fs.writeFileSync(path.join(brokenDir, 'agents.js'), "throw new Error('boom at import');\n");
+  const broken = await loadFleetModules({ dir: brokenDir, log: (m) => logs.push(m) });
+  fs.rmSync(brokenDir, { recursive: true, force: true });
   assert.equal(broken.modules.size, 0);
   assert.match(broken.errors.agents, /boom/);
   assert.ok(logs.some((l) => l.includes('agents.js failed')));
