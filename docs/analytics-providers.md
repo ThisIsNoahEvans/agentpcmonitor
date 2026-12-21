@@ -19,7 +19,8 @@ A conversation summary database enriches workspace attribution. If it cannot
 be read, transcript tokens can still be counted and coverage is incomplete.
 
 The analytics collector must pass all configured accounts to `scanSessions`
-so it can detect denied aliases. After project attribution and account
+so it can detect denied aliases. Callers that already filter denied accounts
+are covered by the local provider settings lookup. After project attribution and account
 assembly, it must pass the full extension to `fitAnalyticsPayload`. The
 256 KiB budget includes UTF-8 bytes for coverage and account metadata. When
 the budget is exceeded, the payload retains a prefix of the newest-first

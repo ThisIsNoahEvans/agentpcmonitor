@@ -1,5 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { getProviderAccounts } from '../collectors/providers.js';
 import { scanProviderStores } from './analytics-provider-stores.js';
 import { readLinesFrom } from '../collectors/lineReader.js';
 
@@ -93,17 +94,21 @@ async function readSession(file, provider, since) {
   return entry.records.values();
 }
 
-export async function scanSessions(accounts, since) {
+export async function scanSessions(accounts, since, { loadAccounts = getProviderAccounts } = {}) {
+  // Older collectors pass only allowed accounts. Discover denied aliases too,
+  // without adding any newly discovered allowed accounts to this scan.
+  const deniedAccounts = (await loadAccounts()).filter((account) => account.usageAccess === 'denied');
+  const scanAccounts = [...accounts, ...deniedAccounts];
   const roots = new Map();
   const denied = new Set();
-  for (const account of accounts) {
+  for (const account of scanAccounts) {
     const dir = { claude: 'projects', codex: 'sessions' }[account.kind];
     if (!dir || !account.homeDir) continue;
     const root = path.resolve(account.homeDir, dir);
     if (account.usageAccess === 'denied') denied.add(root);
     roots.set(root, account.provider);
   }
-  const { records, sources } = await scanProviderStores(accounts, since);
+  const { records, sources } = await scanProviderStores(scanAccounts, since);
   const live = new Set();
   for (const [root, provider] of roots) {
     const coverage = { provider, incomplete: denied.has(root) };

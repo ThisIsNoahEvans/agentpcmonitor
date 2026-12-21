@@ -62,7 +62,7 @@ test('provider stores supply stable events, deduplicate mirrors, and exclude den
     { driver: 'opencode', provider: 'OpenCode', dataDir: openCode },
     { driver: 'cursor', provider: 'Cursor', homeDir: cursor },
   ];
-  const result = await scanSessions(accounts, now);
+  const result = await scanSessions(accounts, now, { loadAccounts: async () => [] });
   assert.deepEqual(result.sources.map((source) => source.incomplete), [false, false, false]);
   assert.deepEqual(result.records.map(({ id, session, model, cwd, input, output }) =>
     [id, session, model, cwd, input, output]), [
@@ -73,15 +73,15 @@ test('provider stores supply stable events, deduplicate mirrors, and exclude den
 
   const alias = path.join(root, 'alias');
   await symlink(cursor, alias);
-  const denied = await scanSessions([
-    accounts[0], { ...accounts[0], acpDir: undefined, usageAccess: 'denied' },
+  const denied = await scanSessions(accounts, now, { loadAccounts: async () => [
+    { ...accounts[0], acpDir: undefined, usageAccess: 'denied' },
     { ...accounts[1], usageAccess: 'denied' },
-    accounts[2], { ...accounts[2], homeDir: alias, usageAccess: 'denied' },
-  ], now);
+    { ...accounts[2], homeDir: alias, usageAccess: 'denied' },
+  ] });
   assert.deepEqual(denied.records.map(({ id }) => id), ['antigravity:conversation:2']);
   assert.ok(denied.sources.every((source) => source.incomplete));
   await writeFile(path.join(openCode, 'opencode.db'), 'invalid SQLite file');
-  const unreadable = await scanSessions([accounts[1]], now);
+  const unreadable = await scanSessions([accounts[1]], now, { loadAccounts: async () => [] });
   assert.deepEqual(unreadable.records, []);
   assert.deepEqual(unreadable.sources, [{ provider: 'OpenCode', incomplete: true }]);
 });
