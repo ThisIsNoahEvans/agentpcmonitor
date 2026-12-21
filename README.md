@@ -42,7 +42,7 @@ npm start
 
 Every setting is documented in [`.env.example`](.env.example).
 
-> **Security:** the server has no authentication. It binds to `127.0.0.1` by default. If you set `HOST=0.0.0.0` or expose it through a tunnel, put it behind something that authenticates, such as Cloudflare Access, or keep it on a trusted LAN. The API exposes process names, paths and hardware details.
+> **Security:** create a dashboard key (`node src/transport/cli.js keys add --role admin`) and sign-in is required from then on, with admin and viewer roles. Sign-in is always required when `HOST` is not loopback, and credentials are only accepted over HTTPS or from this machine. With no keys on a loopback `HOST`, the dashboard stays open as before, so protect any tunnel with something like Cloudflare Access. The API exposes process names, paths and hardware details. Keys, roles, pairing companion PCs, TLS and recovery are covered in [docs/transport.md](docs/transport.md).
 
 ### Compare agent PCs
 

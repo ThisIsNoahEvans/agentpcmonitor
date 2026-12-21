@@ -1,0 +1,85 @@
+// Access boundaries against src/server.js itself. The server reads /proc, so this
+// runs on Linux only; transport-access.test.js covers the same rules on any OS.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { run as cli } from '../src/transport/cli.js';
+import { FLEET_NAMES } from '../src/transport/extensions.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function boot(env) {
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const child = spawn(process.execPath, ['src/server.js'], {
+    cwd: root,
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', APM_HISTORY: 'off', APM_SSH_PCS: '', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('server did not start')), 40_000);
+    child.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(t); resolve(); } });
+    child.on('exit', (code) => reject(new Error(`server exited early (${code})`)));
+  });
+  return { base: `http://127.0.0.1:${port}`, stop: () => new Promise((r) => { child.on('exit', r); child.kill('SIGTERM'); setTimeout(r, 8_000).unref(); }) };
+}
+
+test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots', { skip: process.platform !== 'linux', timeout: 90_000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'apm-srv-'));
+  const out = [];
+  cli(['keys', 'add', '--role', 'admin', '--label', 'a'], { dir, print: (s) => out.push(s) });
+  cli(['keys', 'add', '--role', 'viewer', '--label', 'v'], { dir, print: (s) => out.push(s) });
+  const [adminKey, viewerKey] = out.map((s) => /apm_[0-9a-f]{12}_\S+/.exec(s)[0]);
+  const srv = await boot({ APM_DATA_DIR: dir, APM_FLEET_DIR: path.join(root, 'test/fixtures/fleet-ok') });
+  const call = (p, init = {}) => fetch(srv.base + p, { redirect: 'manual', ...init });
+  try {
+    assert.equal((await call('/api/stats')).status, 401);
+    assert.equal((await call('/api/stream')).status, 401);
+    assert.equal((await call('/api/alerts')).status, 401);
+    assert.equal((await call('/api/actions')).status, 401);
+    assert.equal((await call('/', { headers: { accept: 'text/html' } })).status, 303);
+    assert.deepEqual(await (await call('/api/health')).json(), { ok: true });
+
+    const v = { authorization: `Bearer ${viewerKey}` };
+    const a = { authorization: `Bearer ${adminKey}` };
+    const stats = await (await call('/api/stats', { headers: v })).json();
+    assert.equal(stats.snapshot.pcs[0].id, 'local', 'pcs always includes local, even with no SSH peers');
+    assert.equal(stats.snapshot.fleet.health.pcs, stats.snapshot.pcs.length);
+    assert.equal((await call('/api/storage/cleanup?dry=1', { method: 'POST', headers: v })).status, 403);
+    assert.equal((await call('/api/limits/refresh', { method: 'POST', headers: v })).status, 403);
+    assert.equal((await call('/api/storage/cleanup?dry=1', { method: 'POST', headers: a })).status, 200);
+
+    const login = await call('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: srv.base }, body: JSON.stringify({ key: viewerKey }) });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await call('/api/push/thresholds', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
+    assert.equal((await call('/api/push/subscribe', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'no Origin');
+    // Every fleet feature UI is served (as JS) after sign-in, and only after it.
+    for (const name of FLEET_NAMES) {
+      const p = `/fleet-${name}.js`;
+      assert.equal((await call(p)).status, 401, `${p} without sign-in`);
+      const r = await call(p, { headers: { cookie } });
+      assert.equal(r.status, 200, p);
+      assert.match(r.headers.get('content-type'), /^application\/javascript/, p);
+      assert.match(await r.text(), /export\s+(async\s+)?function\s+render|export\s*\{[^}]*render/, `${p} exports render`);
+    }
+    const who = await (await call('/api/fleet/health', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{"op":"whoami"}' })).json();
+    assert.equal(who.role, 'viewer');
+  } finally {
+    await srv.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the shell can load every fleet UI: server routes and service-worker cache list each one', async () => {
+  const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
+  const sw = await readFile(path.join(root, 'src/public/sw.js'), 'utf8');
+  assert.match(server, /FLEET_NAMES\.map\(\(name\) => \[`\/fleet-\$\{name\}\.js`/);
+  for (const name of FLEET_NAMES) {
+    await readFile(path.join(root, 'src/public', `fleet-${name}.js`)); // exists
+    assert.ok(sw.includes(`'/fleet-${name}.js'`), `sw.js caches /fleet-${name}.js`);
+  }
+});

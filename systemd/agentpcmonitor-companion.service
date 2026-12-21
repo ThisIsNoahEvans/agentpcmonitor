@@ -1,0 +1,17 @@
+[Unit]
+Description=Agent PC Monitor companion (reports this PC to the monitor host)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/agentpcmonitor
+# Pair first: node src/transport/companion.js pair --host https://HOST --code CODE
+# Add --allow-commands NAME to accept remote commands for a module (off by default).
+ExecStart=/usr/bin/node src/transport/companion.js run
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
