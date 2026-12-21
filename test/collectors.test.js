@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { formatDockerDfPayload, formatDockerSize } from '../src/collectors/docker.js';
-import { queueDuBytes } from '../src/collectors/duQueue.js';
+import { buildDuCommand, createDuQueue, execDu, parseDuOutput, queueDuBytes } from '../src/collectors/duQueue.js';
 import { parseProcStat } from '../src/collectors/procScan.js';
 import { parseSystemctlBatch } from '../src/collectors/systemdUnits.js';
 
@@ -114,6 +114,142 @@ test('queueDuBytes measures directory size and deduplicates concurrent requests'
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('buildDuCommand and parseDuOutput select Linux -sb vs macOS/BSD -sk units', () => {
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'linux', hasIonice: true, hasNice: true }),
+    {
+      cmd: '/usr/bin/ionice',
+      args: ['-c', '3', '/usr/bin/nice', '-n', '19', 'du', '-sb', '--', '/tmp/fixture'],
+      unitMultiplier: 1,
+    }
+  );
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'darwin', hasIonice: false, hasNice: true }),
+    {
+      cmd: '/usr/bin/nice',
+      args: ['-n', '19', 'du', '-sk', '--', '/tmp/fixture'],
+      unitMultiplier: 1024,
+    }
+  );
+  assert.deepEqual(
+    buildDuCommand('/tmp/fixture', { platform: 'darwin', hasIonice: false, hasNice: false }),
+    {
+      cmd: 'du',
+      args: ['-sk', '--', '/tmp/fixture'],
+      unitMultiplier: 1024,
+    }
+  );
+
+  assert.equal(parseDuOutput('4096\t/tmp/fixture\n', 1), 4096);
+  assert.equal(parseDuOutput('4\t/tmp/fixture\n', 1024), 4096);
+  assert.equal(parseDuOutput('0\t/tmp/empty\n', 1024), 0);
+  assert.equal(parseDuOutput('', 1024), null);
+  assert.equal(parseDuOutput('du: illegal option -- b\n', 1024), null);
+  assert.equal(parseDuOutput('-4\t/tmp/bad\n', 1024), null);
+});
+
+test('execDu and createDuQueue handle macOS/Linux branches, dedup, and distinguish command errors', async () => {
+  const calls = [];
+  const darwinBytes = await execDu('/tmp/mac-fixture', {
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: true,
+    execFileFn: async (cmd, args) => {
+      calls.push({ cmd, args });
+      return { stdout: '4\t/tmp/mac-fixture\n' };
+    },
+  });
+  assert.equal(darwinBytes, 4096);
+  assert.deepEqual(calls[0], {
+    cmd: '/usr/bin/nice',
+    args: ['-n', '19', 'du', '-sk', '--', '/tmp/mac-fixture'],
+  });
+
+  // Real du -sk works cleanly on a 4096-byte fixture regardless of host OS,
+  // and real du errors on a missing path reject instead of returning 0
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'apm-du-bsd-'));
+  try {
+    await fs.writeFile(path.join(tmpDir, 'data.bin'), Buffer.alloc(4096, 1));
+    const bsdModeBytes = await execDu(tmpDir, { platform: 'darwin', hasIonice: false, hasNice: false });
+    assert.ok(bsdModeBytes >= 4096, `expected >= 4096 bytes in -sk mode, got ${bsdModeBytes}`);
+    await assert.rejects(
+      execDu(path.join(tmpDir, 'missing-dir'), { platform: 'darwin', hasIonice: false, hasNice: false }),
+      (err) => err && err.code !== 0
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // Genuine 0-byte output resolves 0 without triggering error handling
+  const zeroBytes = await execDu('/tmp/empty', {
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: false,
+    execFileFn: async () => ({ stdout: '0\t/tmp/empty\n' }),
+  });
+  assert.equal(zeroBytes, 0);
+
+  // Command errors and malformed output are distinguished rather than treated as valid 0 measurements
+  await assert.rejects(
+    execDu('/tmp/missing', {
+      platform: 'darwin',
+      hasIonice: false,
+      hasNice: false,
+      execFileFn: async () => {
+        const err = new Error('du failed');
+        err.code = 1;
+        err.stderr = 'du: /tmp/missing: No such file or directory';
+        throw err;
+      },
+    }),
+    (err) => err.code === 1 && err.stderr.includes('No such file or directory')
+  );
+  await assert.rejects(
+    execDu('/tmp/bad-output', {
+      platform: 'darwin',
+      hasIonice: false,
+      hasNice: false,
+      execFileFn: async () => ({ stdout: 'not-a-number\t/tmp/bad-output\n' }),
+    }),
+    (err) => err.code === 'EDU_PARSE'
+  );
+
+  // Queue deduplicates concurrent requests, reports command errors via onError, and does not report genuine 0
+  const errors = [];
+  let execCount = 0;
+  const queued = createDuQueue({
+    platform: 'darwin',
+    hasIonice: false,
+    hasNice: false,
+    interJobPauseMs: 0,
+    onError: (err, targetPath) => errors.push({ code: err.code, targetPath }),
+    execFileFn: async (_cmd, args) => {
+      execCount += 1;
+      const target = args.at(-1);
+      await new Promise((r) => setTimeout(r, 10));
+      if (target === '/tmp/missing') {
+        const err = new Error('ENOENT');
+        err.code = 1;
+        throw err;
+      }
+      if (target === '/tmp/empty') return { stdout: '0\t/tmp/empty\n' };
+      return { stdout: '8\t' + target + '\n' };
+    },
+  });
+
+  const a = queued('/tmp/shared');
+  const b = queued('/tmp/shared');
+  assert.equal(a, b);
+  assert.equal(await a, 8192);
+  assert.equal(execCount, 1);
+
+  assert.equal(await queued('/tmp/empty'), 0);
+  assert.equal(errors.length, 0, 'genuine 0-byte directory should not trigger onError');
+
+  assert.equal(await queued('/tmp/missing'), 0);
+  assert.deepEqual(errors, [{ code: 1, targetPath: '/tmp/missing' }]);
 });
 
 function httpGet(port, urlPath, headers = {}) {
