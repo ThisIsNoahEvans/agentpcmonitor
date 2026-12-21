@@ -467,3 +467,53 @@ test('a failing push is recorded once and not retried into a loop', async () => 
     console.error = quiet;
   }
 });
+
+test('answering a wait does not log the continuing thread as a new start', async () => {
+  const { engine } = setup();
+  await engine.sample(snap(pc('p')), T0);
+  await engine.sample(snap(pc('p', { threads: [thread('t', 'running')] })), T0 + MIN);
+  await engine.sample(snap(pc('p', { threads: [thread('t', 'waiting')] })), T0 + 2 * MIN);
+  const view = await engine.sample(snap(pc('p', { threads: [thread('t', 'running')] })), T0 + 3 * MIN);
+  const types = view.timeline.map((e) => e.type);
+  assert.equal(types.filter((t) => t === 'started').length, 1);
+  assert.ok(types.includes('resolved'));
+});
+
+test('the host’s own rules cover memory use and disk on the local PC, but not stall percentages', async () => {
+  const { engine, sent } = setup();
+  const psi = snap(pc('local', { memory: { total: 100, used: 20, pressure: { someAvg10Pct: 30, fullAvg10Pct: 0 } }, disk: { root: '/', total: 100, used: 98 } }));
+  await engine.sample(psi, T0);
+  await engine.sample(psi, T0 + 3 * MIN);
+  const view = await engine.sample(psi, T0 + 3 * MIN + 12_000);
+  const by = Object.fromEntries(view.alerts.map((a) => [/disk/.test(a.title) ? 'disk' : 'memory', a.status]));
+  assert.equal(by.disk, 'covered');
+  assert.equal(by.memory, 'sent');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].title, /memory/);
+});
+
+test('with deferred delivery a slow push never holds up the sample', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const sent = [];
+  const engine = createFleetAgents({ dataDir: null, notify: async (m) => { await gate; sent.push(m); }, env, now: T0, deferDelivery: true });
+  await engine.sample(snap(pc('p')), T0);
+  const s = snap(pc('p', { threads: [thread('t', 'waiting')] }));
+  await engine.sample(s, T0 + MIN);
+  const view = await engine.sample(s, T0 + MIN + 11_000); // returns while the push is still pending
+  assert.equal(sent.length, 0);
+  assert.equal(view.inbox.length, 1);
+  release();
+  await engine.settled();
+  assert.equal(sent.length, 1);
+});
+
+test('dismissal ids are validated and cannot reach object internals', async () => {
+  const { engine } = setup();
+  for (const id of ['__proto__', '', 'a b', 'x'.repeat(300), 5, null]) {
+    assert.equal((await engine.action({ role: 'admin', body: { op: 'ack', id }, now: T0 })).ok, false, String(id));
+  }
+  assert.equal((await engine.action({ role: 'admin', body: { op: 'ack', id: 'run:peer-ab12:r1:failed' }, now: T0 })).ok, true);
+  const view = await engine.sample({ pcs: [{ id: '__proto__', hostname: 'x', status: 'online' }, pc('p')] }, T0);
+  assert.deepEqual(view.machines.map((m) => m.id), ['p']);
+});

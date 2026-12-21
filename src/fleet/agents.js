@@ -108,20 +108,23 @@ export async function collect({ now = Date.now() } = {}) {
 
 // --- host side -----------------------------------------------------------------
 
-const engines = new Map(); // dataDir -> engine
+const engines = new Map(); // dataDir -> Promise<engine>
 let latest = null;
 
-async function engineFor(dataDir, notify) {
-  let engine = engines.get(dataDir);
-  if (!engine) {
-    const [{ createFleetAgents }, bridge] = await Promise.all([import('../notify/fleetAgents.js'), import('../notify/fleetBridge.js')]);
-    engine = createFleetAgents({ dataDir, notify });
-    engines.set(dataDir, engine);
-    bridge.registerFleetDigest((now) => latest?.digestLines(now) || []);
+function engineFor(dataDir, notify) {
+  if (!engines.has(dataDir)) {
+    engines.set(dataDir, Promise.all([import('../notify/fleetAgents.js'), import('../notify/fleetBridge.js')]).then(([{ createFleetAgents }, bridge]) => {
+      // Delivery runs in the background so a slow push service cannot stall the host's poll.
+      const engine = createFleetAgents({ dataDir, notify, deferDelivery: true });
+      bridge.registerFleetDigest((now) => latest?.digestLines(now) || []);
+      return engine;
+    }));
   }
-  engine.setNotify(notify);
-  latest = engine;
-  return engine;
+  return engines.get(dataDir).then((engine) => {
+    engine.setNotify(notify);
+    latest = engine;
+    return engine;
+  });
 }
 
 export async function sample({ snapshot, now = Date.now(), dataDir, notify } = {}) {
@@ -137,7 +140,8 @@ export async function action({ body, role, now = Date.now(), snapshot } = {}) {
 
 // Tests and shutdown: drop engines and flush what they hold.
 export async function reset() {
-  await Promise.all([...engines.values()].map((e) => e.flush()));
+  const all = await Promise.all([...engines.values()]);
+  await Promise.all(all.map(async (e) => { await e.settled(); await e.flush(); }));
   engines.clear();
   latest = null;
   cache = { key: '', at: 0, value: null, inflight: null };

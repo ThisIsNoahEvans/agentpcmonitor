@@ -25,7 +25,7 @@ const CATEGORY_IDS = FLEET_CATEGORIES.map((c) => c.id);
 const FILE = 'fleet-agents.json';
 const TIMELINE_MAX = 300;
 const LOG_MAX = 100;
-const SEEN_MAX = 600;
+const SEEN_MAX = 2000;
 const ACK_MAX = 200;
 const GROUP_MS = 10_000;
 const MAX_SEPARATE = 4;
@@ -36,7 +36,7 @@ const OFFLINE_HOLD_SEC = 60;
 
 // What the host's own notifier already pushes for the monitor's own PC. The engine
 // still shows these in the inbox and timeline, but never pushes them a second time.
-const COVERED_ON_LOCAL = new Set(['input', 'stalled', 'done', 'memory', 'disk']);
+const COVERED_ON_LOCAL = new Set(['memory', 'disk']);
 
 const HOLD = {
   memory: [120, 30], thermal: [300, 60], disk: [60, 30], battery: [60, 30],
@@ -120,7 +120,7 @@ function restore(saved, now, env) {
   return s;
 }
 
-export function createFleetAgents({ dataDir, notify: initialNotify = null, env = process.env, now: start = Date.now() } = {}) {
+export function createFleetAgents({ dataDir, notify: initialNotify = null, env = process.env, now: start = Date.now(), deferDelivery = false } = {}) {
   const stallMs = num(env.APM_STUCK_MIN, 15) * 60_000;
   const minRunMs = num(env.APM_MIN_RUN_SEC, 120) * 1000;
   const file = dataDir ? path.join(dataDir, FILE) : null;
@@ -131,6 +131,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
   let dirty = false;
   let lastSave = 0;
   let sending = false;
+  let delivering = Promise.resolve();
   let lastView = null;
   let seenIds = new Set();
   const pending = new Map(); // condition key -> first time it was seen true
@@ -198,7 +199,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
     });
     if (!alert) return;
     out.push({
-      id: ev.id, key: ev.key || ev.id, pcId: ev.pcId, pcName: ev.pcName, signal: ev.signal,
+      id: ev.id, key: ev.key || ev.id, pcId: ev.pcId, pcName: ev.pcName, signal: ev.signal, covered: Boolean(ev.covered),
       category: sigCategory[ev.signal] || 'resources', severity,
       title: clip(ev.title, 140), body: clip(ev.body, 200), url: ev.url || null, at: ev.at,
     });
@@ -256,13 +257,14 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
       let rec = state.threads[key];
       const wait = t.cls === 'waiting' ? waitKind(t, ext) : null;
       if (!rec || rec.cls !== t.cls) {
+        const isNew = !rec;
         if (rec?.cls === 'waiting') {
           addTimeline({ id: `resolved:${key}:${rec.since}`, at: now, pcId, pcName: name, type: 'resolved', severity: 'info', title: `Answered: ${rec.title}`, detail: rec.project, url: rec.url, threadId: t.id });
         }
         rec = { cls: t.cls, since: now, firstSeen: rec?.firstSeen ?? now, alerted: false, reminded: false };
         state.threads[key] = rec;
         touch();
-        if (t.cls === 'running' && !first) {
+        if (t.cls === 'running' && !first && isNew) {
           addTimeline({ id: `start:${key}:${now}`, at: now, pcId, pcName: name, type: 'started', severity: 'info', title: `Started: ${t.title}`, detail: t.project, url: t.url, threadId: t.id });
         }
       }
@@ -277,7 +279,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
           const news = rec.reqAt != null ? rec.reqAt >= state.since : !first;
           rec.alerted = news;
           emit({
-            id, pcId, pcName: name, signal: 'input', type: wait.kind, severity: 'warn', threadId: t.id, at: askedAt,
+            id, pcId, pcName: name, signal: 'input', type: wait.kind, severity: 'warn', threadId: t.id, at: askedAt, covered: pcId === 'local',
             title: `${name}: ${wait.label.toLowerCase()}`, body: [t.project, t.title].filter(Boolean).join(' · '), url: t.url,
           }, out, { alert: news });
         }
@@ -285,7 +287,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
         if (rec.alerted && now - askedAt >= REMIND_MS && !seenSet().has(remindId)) {
           markSeen(remindId);
           emit({
-            id: remindId, pcId, pcName: name, signal: 'input', type: 'reminder', severity: 'warn', threadId: t.id, at: now,
+            id: remindId, pcId, pcName: name, signal: 'input', type: 'reminder', severity: 'warn', threadId: t.id, at: now, covered: pcId === 'local',
             title: `${name}: still waiting for you`, body: `${[t.project, t.title].filter(Boolean).join(' · ')} — ${Math.round((now - askedAt) / 60_000)} min`, url: t.url,
           }, out);
         }
@@ -303,7 +305,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
         const ranMs = now - rec.firstSeen;
         if (ranMs >= minRunMs) {
           emit({
-            id: `gone:${key}:${rec.since}`, pcId, pcName: name, signal: 'done', type: 'finished', severity: 'info', threadId, at: now,
+            id: `gone:${key}:${rec.since}`, pcId, pcName: name, signal: 'done', type: 'finished', severity: 'info', threadId, at: now, covered: pcId === 'local',
             title: `${name}: agent run ended`, body: `${[rec.project, rec.title].filter(Boolean).join(' · ')} (${Math.max(1, Math.round(ranMs / 60_000))}m, outcome unknown)`, url: rec.url,
           }, out);
         }
@@ -329,7 +331,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
       const live = threads?.find((t) => t.id === r.threadId);
       emit({
         id, pcId: String(pc.id), pcName: name, signal: 'done', type: failed ? 'failed' : 'finished', severity: failed ? 'warn' : 'info',
-        threadId: r.threadId || null, at: endedAt,
+        threadId: r.threadId || null, at: endedAt, covered: String(pc.id) === 'local',
         title: failed ? `${name}: agent run failed` : `${name}: agent finished${ranMs != null ? ` (${Math.max(1, Math.round(ranMs / 60_000))}m)` : ''}`,
         body: [clip(r.project, 60), clip(r.title, 120)].filter(Boolean).join(' · '),
         url: safeUrl(r.url) || live?.url || null,
@@ -359,7 +361,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
       conds.push({
         key: `stalled:${pcId}:${t.id}`, pcId, pcName: name, signal: 'stalled', type: 'stalled', severity: 'warn', holdSec: 0, absentClears: true,
         raise: idle != null && idle >= stallMs, clear: idle == null || idle < stallMs,
-        threadId: t.id, url: t.url,
+        threadId: t.id, url: t.url, covered: pcId === 'local',
         title: `${name}: agent looks stalled`,
         body: `${[t.project, t.title].filter(Boolean).join(' · ')} — no activity for ${Math.round((idle ?? 0) / 60_000)} min`,
       });
@@ -372,6 +374,8 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
         conds.push({
           key: `res:${pcId}:${signal}:${level}`, pcId, pcName: name, signal, type: signal, severity: level === 'critical' ? 'critical' : 'warn',
           holdSec: HOLD[signal][i], raise: r.raise[level], clear: r.clear[level],
+          // The host's own rules cover memory use and disk fullness, not stall percentages or temperatures.
+          covered: pcId === 'local' && COVERED_ON_LOCAL.has(signal) && (signal !== 'memory' || r.via === 'usage'),
           title: `${name}: ${RESOURCE_COPY[signal][level]}`, body: r.text,
         });
       }
@@ -397,7 +401,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
     for (const a of alerts) {
       if (a.severity === 'warn' && critical.has(`${a.pcId}:${a.signal}`) && !['input', 'stalled', 'offline'].includes(a.signal)) continue;
       const record = { id: a.id, key: a.key, pcId: a.pcId, pcName: a.pcName, category: a.category, severity: a.severity, title: a.title, body: a.body, url: a.url, at: a.at };
-      if (a.pcId === 'local' && COVERED_ON_LOCAL.has(a.signal)) {
+      if (a.covered) {
         record.status = 'covered';
         record.reason = 'Sent by the host notifier';
       } else if (!notify) {
@@ -647,7 +651,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
 
   async function sample(snapshot, now = Date.now()) {
     await load(now);
-    const pcs = (Array.isArray(snapshot?.pcs) ? snapshot.pcs : []).filter((p) => p && typeof p === 'object' && p.id != null);
+    const pcs = (Array.isArray(snapshot?.pcs) ? snapshot.pcs : []).filter((p) => p && typeof p === 'object' && p.id != null && String(p.id) !== '__proto__');
     const conds = [];
     const out = [];
     const unreachable = new Set();
@@ -670,11 +674,16 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
     // Threads of machines that have left the fleet for good.
     for (const [key, rec] of Object.entries(state.threads)) if (now - (rec.firstSeen || 0) > 14 * DAY_MS && !pcs.some((p) => key.startsWith(`${p.id}:`))) delete state.threads[key];
 
-    await flush(now);
     lastView = buildView(pcs, now);
-    await summaryTick(now, lastView);
-    lastView.summaries = state.summary.last;
-    await save(now);
+    // Pushes and the disk write must never hold up the host's polling, so a deferring
+    // caller gets the view straight away and delivery finishes in the background.
+    const done = (async () => {
+      await flush(now);
+      await summaryTick(now, lastView);
+      await save(now);
+    })().catch((err) => console.error(`[fleet agents] delivery failed: ${err.message}`));
+    delivering = done;
+    if (!deferDelivery) await done;
     return lastView;
   }
 
@@ -722,7 +731,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
       if (typeof body.overnight?.enabled === 'boolean') next.overnight.enabled = body.overnight.enabled;
       state.settings.summaries = next;
     } else if (op === 'ack') {
-      if (typeof body.id !== 'string' || !body.id || body.id.length > 200) return fail('Nothing to dismiss');
+      if (typeof body.id !== 'string' || !/^[\w:.@-]{1,200}$/.test(body.id) || body.id === '__proto__') return fail('Nothing to dismiss');
       state.acked[body.id] = now;
       const keys = Object.keys(state.acked);
       if (keys.length > ACK_MAX) for (const k of keys.sort((a, b) => state.acked[a] - state.acked[b]).slice(0, keys.length - ACK_MAX)) delete state.acked[k];
@@ -733,7 +742,7 @@ export function createFleetAgents({ dataDir, notify: initialNotify = null, env =
   }
 
   return {
-    load, sample, action, setNotify: (fn) => { notify = typeof fn === 'function' ? fn : null; }, flush: (now = Date.now()) => save(now, true), digestLines,
+    load, sample, action, settled: () => delivering, setNotify: (fn) => { notify = typeof fn === 'function' ? fn : null; }, flush: (now = Date.now()) => save(now, true), digestLines,
     // For tests and diagnostics.
     get state() { return state; },
     buildSummary: (kind, now, since) => buildSummary(kind, now, lastView || { machines: [], inbox: [] }, { since }),
