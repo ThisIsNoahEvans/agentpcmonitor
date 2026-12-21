@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { expandHome } from '../env.js';
 import { getProviderAccounts, TRACKED_KINDS } from './providers.js';
 
-const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
 const REFRESH_MS = 5 * 60 * 1000; // 5 minutes (gentle on Anthropic OAuth usage endpoint)
 const MANUAL_COOLDOWN_MS = 15_000;
@@ -64,12 +62,14 @@ function clampPct(v) {
 
 // T3 Code already polls provider usage and caches it per provider instance, so
 // read that first: it costs no request against the throttled usage endpoint.
-const T3_CACHE_DIR = path.join(HOME, '.t3', 'caches');
+const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
+const T3_CACHE_DIR = path.join(T3_HOME, 'caches');
 const T3_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
 export function parseT3Usage(d, acc, now = Date.now()) {
-  const ul = d?.usageLimits;
-  if (!ul?.checkedAt || now - Date.parse(ul.checkedAt) > T3_CACHE_MAX_AGE_MS) return null;
-  if (d.auth?.status === 'unauthenticated') return null;
+  if (!d || d.auth?.status === 'unauthenticated') return null;
+  const ul = d.usageLimits;
+  const checkedAt = Date.parse(ul?.checkedAt);
+  if (!Number.isFinite(checkedAt) || now - checkedAt > T3_CACHE_MAX_AGE_MS) return null;
   let wins = ul.windows || [];
   // Antigravity also reports "3p-*" (Claude and GPT) windows of the same kinds; we show Gemini's.
   if (acc.kind === 'antigravity') wins = wins.filter((w) => w.id?.startsWith('gemini-'));
@@ -93,12 +93,24 @@ export function parseT3Usage(d, acc, now = Date.now()) {
   };
 }
 
-async function readT3UsageCache(acc) {
+async function readT3CacheRaw(acc, cacheDir = T3_CACHE_DIR) {
   try {
-    return parseT3Usage(JSON.parse(await fs.readFile(path.join(T3_CACHE_DIR, `${acc.id}.json`), 'utf8')), acc);
+    return JSON.parse(await fs.readFile(path.join(cacheDir, `${acc.id}.json`), 'utf8'));
   } catch {
     return null;
   }
+}
+
+export function resolveT3CacheAccount(d, acc, now = Date.now()) {
+  if (d?.auth?.status === 'unauthenticated') {
+    const provider = acc.provider || (acc.kind === 'antigravity' ? 'Antigravity' : 'T3 Code');
+    const err = new Error(`Account needs signing in again in ${provider}`);
+    err.authError = true;
+    throw err;
+  }
+  const metrics = parseT3Usage(d, acc, now);
+  if (metrics) return metrics;
+  throw new Error('No recent usage from T3 Code yet');
 }
 
 async function fetchClaude(acc) {
@@ -180,66 +192,6 @@ async function fetchCodex(acc) {
   };
 }
 
-const AGY_BIN = path.join(HOME, '.local', 'bin', 'agy');
-
-async function fetchAntigravity(acc) {
-  let bin = acc.binaryPath || AGY_BIN;
-  try {
-    await fs.access(bin);
-  } catch {
-    bin = 'agy';
-  }
-  let stdout;
-  try {
-    ({ stdout } = await execFileAsync(bin, ['usage'], {
-      timeout: 20_000,
-      env: { ...process.env, HOME: acc.usageHome },
-    }));
-  } catch (err) {
-    const out = `${err.stderr || ''}\n${err.stdout || ''}`;
-    if (/not eligible|verify your account|sign ?in/i.test(out)) {
-      throw new Error('Account needs verifying or signing in again in Antigravity');
-    }
-    // First error line only; never surface sign-in URLs.
-    const line = out.split('\n').map((l) => l.trim()).find((l) => /^Error:/i.test(l));
-    throw new Error(line ? line.replace(/https?:\/\/\S+/g, '').slice(0, 160) : 'agy usage failed');
-  }
-
-  let sessionUsedPct = null;
-  let sessionResetsAt = null;
-  let weeklyUsedPct = null;
-  let weeklyResetsAt = null;
-
-  for (const line of stdout.split('\n')) {
-    if (!line.startsWith('Gemini')) continue;
-    const parts = line.split('\t').map((s) => s.trim());
-    if (parts.length < 3) continue;
-    const label = parts[1].toLowerCase();
-    const pctMatch = parts[2].match(/(\d+(?:\.\d+)?)\s*%/);
-    if (!pctMatch) continue;
-    const remaining = Number(pctMatch[1]);
-    const used = clampPct(100 - remaining);
-    const resetAt = parts[3] || null;
-
-    if (label.includes('five hour') || label.includes('5 hour')) {
-      sessionUsedPct = used;
-      sessionResetsAt = resetAt;
-    } else if (label.includes('weekly')) {
-      weeklyUsedPct = used;
-      weeklyResetsAt = resetAt;
-    }
-  }
-
-  return {
-    plan: 'Gemini',
-    limitReached: sessionUsedPct === 100 || weeklyUsedPct === 100,
-    sessionUsedPct,
-    sessionResetsAt,
-    weeklyUsedPct,
-    weeklyResetsAt,
-  };
-}
-
 function baseFields(acc) {
   return { id: acc.id, provider: acc.provider, label: acc.label, subtitle: null, color: acc.color };
 }
@@ -255,48 +207,54 @@ function emptyMetrics() {
   };
 }
 
-async function pollAccount(acc) {
+export async function pollAccount(acc, {
+  state = accountState,
+  backoffMap = backoff,
+  cacheDir = T3_CACHE_DIR,
+  now = () => Date.now(),
+} = {}) {
   if (!TRACKED_KINDS.has(acc.kind)) return; // no usage API for this driver
 
-  const prev = accountState.get(acc.id);
-  const bo = backoff.get(acc.id);
-  const cached = await readT3UsageCache(acc);
-  if (!cached && bo && Date.now() < bo.nextAt) return; // still backing off after a 429
+  const ts = now();
+  const prev = state.get(acc.id);
+  const bo = backoffMap.get(acc.id);
+  const rawCache = await readT3CacheRaw(acc, cacheDir);
+  const cached = parseT3Usage(rawCache, acc, ts);
+  if (!cached && bo && ts < bo.nextAt) return; // still backing off after a 429
   try {
     let metrics;
     if (cached) metrics = cached;
-    else if (acc.kind === 't3') throw new Error('No recent usage from T3 Code yet');
+    else if (acc.kind === 't3' || acc.kind === 'antigravity') metrics = resolveT3CacheAccount(rawCache, acc, ts);
     else if (acc.kind === 'claude') metrics = await fetchClaude(acc);
     else if (acc.kind === 'codex') metrics = await fetchCodex(acc);
-    else if (acc.kind === 'antigravity') metrics = await fetchAntigravity(acc);
 
-    accountState.set(acc.id, {
+    state.set(acc.id, {
       ...baseFields(acc),
       ...metrics,
       status: metrics.limitReached ? 'limited' : 'ok',
       stale: false,
       note: null,
-      updatedAt: Date.now(),
+      updatedAt: ts,
     });
-    backoff.delete(acc.id);
+    backoffMap.delete(acc.id);
   } catch (err) {
     let note = err.message;
     if (err.rateLimited) {
       const failures = (bo?.failures || 0) + 1;
       const wait = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
-      backoff.set(acc.id, { failures, nextAt: Date.now() + wait });
+      backoffMap.set(acc.id, { failures, nextAt: ts + wait });
       note = `${acc.provider} is throttling this token (429) · retry in ${Math.round(wait / 60000)}m`;
     }
-    if (prev && prev.updatedAt) {
+    if (!err.authError && prev && prev.updatedAt) {
       // Preserve last-known good values
-      accountState.set(acc.id, {
+      state.set(acc.id, {
         ...prev,
         ...baseFields(acc),
         stale: true,
         note,
       });
     } else {
-      accountState.set(acc.id, {
+      state.set(acc.id, {
         ...baseFields(acc),
         ...emptyMetrics(),
         status: err.rateLimited ? 'rate-limited' : 'error',
@@ -317,11 +275,9 @@ export async function refreshProviderLimits(force = false) {
   refreshInFlight = (async () => {
     try {
       await loadAccounts();
-      // Run lightweight HTTP providers concurrently; stagger Claude accounts to avoid 429s
-      // and serialize `agy usage` subprocesses so 5+ Antigravity accounts don't spike RAM (~180MB each).
+      // Run lightweight providers concurrently; stagger Claude accounts to avoid 429s.
       const claudeAccs = ACCOUNTS.filter((a) => a.kind === 'claude');
-      const agAccs = ACCOUNTS.filter((a) => a.kind === 'antigravity');
-      const otherAccs = ACCOUNTS.filter((a) => a.kind !== 'claude' && a.kind !== 'antigravity');
+      const otherAccs = ACCOUNTS.filter((a) => a.kind !== 'claude');
 
       const claudeTask = (async () => {
         for (let i = 0; i < claudeAccs.length; i++) {
@@ -330,13 +286,7 @@ export async function refreshProviderLimits(force = false) {
         }
       })();
 
-      const agTask = (async () => {
-        for (let i = 0; i < agAccs.length; i++) {
-          await pollAccount(agAccs[i]);
-        }
-      })();
-
-      await Promise.all([claudeTask, agTask, ...otherAccs.map((a) => pollAccount(a))]);
+      await Promise.all([claudeTask, ...otherAccs.map((a) => pollAccount(a))]);
       await saveState();
       lastRefreshAt = Date.now();
     } finally {
