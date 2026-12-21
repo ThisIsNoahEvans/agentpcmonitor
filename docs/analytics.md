@@ -6,7 +6,8 @@ The AI view defaults to the fleet. Selecting a machine shows its collected recor
 
 - Detailed token usage reads local Claude Code and Codex JSONL logs for enabled T3 provider instances on macOS, Linux and Windows where the configured paths are readable. Claude uses assistant message IDs. Codex uses deltas of cumulative counters and the model reported by turn context. Overlapping copies of the same provider events count once. Allowances reuse the existing provider limits collector, so allowance coverage can differ from token coverage.
 - Project attribution uses T3 project roots and worktree paths when the local projection database is readable. Equal project titles are grouped. Provider names identify the emitting driver. Model labels and session IDs come from the logs.
-- Set `ANALYTICS_ATTRIBUTION` on the hub to map provider sessions to T3 thread IDs or titles, tasks and confirmed merged PRs. Use the key shown under **Provider sessions**. The optional `project` field overrides local project attribution. Unmapped dimensions remain Unknown. The monitor has no source for automatically confirming PR merge state or inferring how to divide a session among several tasks.
+- Sessions are linked to T3 threads, tracked issues and merged pull requests automatically from the local T3 state database. See [analytics-attribution.md](analytics-attribution.md) for the evidence used and when a session stays Unknown.
+- Set `ANALYTICS_ATTRIBUTION` on the hub to override or fill gaps. Map provider sessions to a thread ID or title, a task, a confirmed merged PR and a project. Use the key shown under **Provider sessions**. Each field overrides the automatic value independently. The monitor does not infer how to divide a session among several tasks.
 
 ```sh
 ANALYTICS_ATTRIBUTION='{"Codex/session-id":{"thread":"thread-id","task":"Issue #57","mergedPR":"owner/repo#99","project":"agentpcmonitor"}}'
@@ -29,4 +30,4 @@ Forecasts extrapolate from two fresh samples at least five minutes apart within 
 
 The spend signal compares the last 24 hours with the previous seven 24-hour periods. It requires an estimated cost of at least USD 1 and three times the previous daily average, with fresh readable sources and priced events. A session with at least 20 recorded usage events or an attributed task with at least three sessions in 24 hours is highlighted for inspection. Either can reflect ordinary work.
 
-The collector retains up to 4,000 recent events per machine in the snapshot. A cap indicator marks partial coverage. Raw log content, working directories and credentials are excluded from analytics payloads. The feature exposes telemetry through the existing authenticated snapshot and has no action endpoint.
+The collector retains up to 4,000 recent events per machine in the snapshot, within a 256 KiB budget that also covers session links. Each breakdown shows its 50 largest rows and the `omitted` counts report the rest. A cap indicator marks partial coverage. Raw log content, working directories and credentials are excluded from analytics payloads. The feature exposes telemetry through the existing authenticated snapshot and has no action endpoint.
