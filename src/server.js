@@ -33,6 +33,7 @@ import { isAlive, procInfo, pruneDockerBuilderCache, restartUserUnit, signal, un
 import { createNotifier } from './notify/index.js';
 import { DATA_DIR } from './notify/store.js';
 import { createTransport } from './transport/index.js';
+import { FLEET_NAMES } from './transport/extensions.js';
 import { expandHome } from './env.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -433,6 +434,8 @@ const STATIC_FILES = new Map([
   ['/icons/apple-touch-icon.png', path.join(PUBLIC_DIR, 'icons', 'apple-touch-icon.png')],
   ['/icons/icon-192.png', path.join(PUBLIC_DIR, 'icons', 'icon-192.png')],
   ['/icons/icon-512.png', path.join(PUBLIC_DIR, 'icons', 'icon-512.png')],
+  // Optional fleet feature UIs, imported by app.js as /fleet-NAME.js (a missing file is a 404 it tolerates).
+  ...FLEET_NAMES.map((name) => [`/fleet-${name}.js`, path.join(PUBLIC_DIR, `fleet-${name}.js`)]),
 ]);
 
 const assetCache = new Map(); // pathname -> { raw, gzip, etag, mime, cacheControl }

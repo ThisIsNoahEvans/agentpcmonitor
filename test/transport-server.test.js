@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { run as cli } from '../src/transport/cli.js';
+import { FLEET_NAMES } from '../src/transport/extensions.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -55,10 +57,29 @@ test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots
     const cookie = login.headers.get('set-cookie').split(';')[0];
     assert.equal((await call('/api/push/thresholds', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await call('/api/push/subscribe', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'no Origin');
+    // Every fleet feature UI is served (as JS) after sign-in, and only after it.
+    for (const name of FLEET_NAMES) {
+      const p = `/fleet-${name}.js`;
+      assert.equal((await call(p)).status, 401, `${p} without sign-in`);
+      const r = await call(p, { headers: { cookie } });
+      assert.equal(r.status, 200, p);
+      assert.match(r.headers.get('content-type'), /^application\/javascript/, p);
+      assert.match(await r.text(), /export\s+(async\s+)?function\s+render|export\s*\{[^}]*render/, `${p} exports render`);
+    }
     const who = await (await call('/api/fleet/health', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{"op":"whoami"}' })).json();
     assert.equal(who.role, 'viewer');
   } finally {
     await srv.stop();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the shell can load every fleet UI: server routes and service-worker cache list each one', async () => {
+  const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
+  const sw = await readFile(path.join(root, 'src/public/sw.js'), 'utf8');
+  assert.match(server, /FLEET_NAMES\.map\(\(name\) => \[`\/fleet-\$\{name\}\.js`/);
+  for (const name of FLEET_NAMES) {
+    await readFile(path.join(root, 'src/public', `fleet-${name}.js`)); // exists
+    assert.ok(sw.includes(`'/fleet-${name}.js'`), `sw.js caches /fleet-${name}.js`);
   }
 });
