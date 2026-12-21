@@ -81,7 +81,7 @@ function diskForecast(points) {
 async function readStore(file) {
   try {
     const contents = JSON.parse(await fs.readFile(file, 'utf8'));
-    if (contents.version !== 1 || !Array.isArray(contents.machines)) return new Map();
+    if (contents?.version !== 1 || !Array.isArray(contents.machines)) return new Map();
     return new Map(contents.machines.slice(0, MAX_PCS).filter((entry) =>
       Array.isArray(entry) && typeof entry[0] === 'string' && Array.isArray(entry[1])).map(([id, points]) =>
       [id, points.slice(-MAX_POINTS).filter((p) => Number.isFinite(p?.t) && states.has(p.status))]));
