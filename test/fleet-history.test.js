@@ -106,3 +106,30 @@ test('retention bounds rows and machines and stores only projected metrics', asy
   assert.equal(history.action, undefined);
   assert.equal(history.execute, undefined);
 });
+
+test('full retention and dense availability transitions stay within the transport limit', async (t) => {
+  const { run, file } = await fixture(t);
+  const now = 7 * 24 * HOUR;
+  const points = Array.from({ length: 1024 }, (_, i) => ({
+    t: START + (i < 200 ? i * 45 * MIN : now - (1024 - i) * MIN),
+    status: i % 2 ? 'online' : 'offline',
+    gap: i % 2 ? 'sleep-evidence' : null,
+    sleepMs: i % 2 ? 15_000 : undefined,
+    cpu: i % 2 ? 25 : null, memory: i % 2 ? 30 : null,
+    disk: i % 2 ? { root: '/', total: 100, used: 70 } : null,
+  }));
+
+  for (const count of [3, 64]) {
+    const pcs = Array.from({ length: count }, (_, i) => machine('機'.repeat(250) + i));
+    await fs.writeFile(file, JSON.stringify({ version: 1, machines: pcs.map((pc) => [pc.id, points]) }));
+    const result = await run()(now, ...pcs);
+    assert.equal(result.machines.length, count);
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 256 * 1024);
+    for (const summary of result.machines) {
+      assert.ok(summary.points.length <= 194);
+      assert.ok(summary.points.some((p) => p.gap === 'sleep-evidence'));
+      assert.ok(summary.points.some((p) => p.breakBefore));
+      assert.ok(summary.eventCount > summary.points.length);
+    }
+  }
+});

@@ -158,7 +158,7 @@ function draw(canvas, points, end) {
       }
       const x = 3 + (canvas.width - 6) * (1 - (end - p.t) / DAY);
       const y = 3 + (canvas.height - 6) * (1 - p[key] / 100);
-      if (previous && !p.gap) {
+      if (previous && !p.gap && !p.breakBefore) {
         ctx.beginPath();
         ctx.moveTo(...previous);
         ctx.lineTo(x, y);
@@ -214,10 +214,12 @@ function historyCard(parent, pc, summary, end, pick) {
   }
   node(card, 'p', forecastText(summary.forecast), 'fh-meta');
 
-  const gaps = points.filter((p, i) => p.gap || (p.status !== 'online' && p.status !== points[i - 1]?.status));
-  if (!gaps.length) return;
+  const gaps = points.filter((p) => p.event);
+  const count = summary.eventCount ?? gaps.length;
+  if (!count) return;
   const details = node(card, 'details');
-  node(details, 'summary', `${gaps.length} availability ${gaps.length === 1 ? 'event' : 'events'}`);
+  node(details, 'summary', `${count} availability ${count === 1 ? 'event' : 'events'}`);
+  if (count > gaps.length) node(details, 'p', `Showing ${gaps.length} events across the window.`, 'fh-meta');
   const list = node(details, 'ul', null, 'fh-meta');
   for (const p of gaps.slice().reverse()) {
     const when = new Date(p.t).toLocaleString();

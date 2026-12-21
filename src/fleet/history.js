@@ -10,6 +10,7 @@ const RETENTION = 7 * 24 * HOUR;
 const MAX_POINTS = 1024;
 const MAX_PCS = 64;
 const MAX_OBSERVATION_GAP = 2 * MINUTE;
+const WIRE_BUDGET = 240 * 1024;
 const states = new Set(['online', 'offline', 'stale', 'connecting', 'absent']);
 const session = randomUUID();
 const forecasts = new WeakMap();
@@ -78,6 +79,56 @@ function diskForecast(points) {
   return forecast;
 }
 
+function summarize(id, points, status, now, budget) {
+  const day = 24 * HOUR;
+  const recent = points.filter(({ t }) => t >= now - day);
+  const events = recent.map((p, i) =>
+    Boolean(p.gap || (p.status !== 'online' && p.status !== recent[i - 1]?.status)));
+  const eventCount = events.filter(Boolean).length;
+  const result = { id, points: [], eventCount, forecast: status === 'online'
+    ? diskForecast(points) : { status: 'unavailable' } };
+  const project = (p, i) => ({
+    t: p.t, status: p.status, gap: p.gap, cpu: p.cpu, memory: p.memory,
+    disk: ratio(p.disk?.used, p.disk?.total), ...(p.sleepMs ? { sleepMs: p.sleepMs } : {}),
+    ...(events[i] ? { event: true } : {}),
+  });
+  const fits = () => Buffer.byteLength(JSON.stringify(result)) <= budget;
+  if (recent.length <= 194) {
+    result.points = recent.map(project);
+    if (fits()) return result;
+  }
+
+  // Keep the last reading and one availability event per bucket. Prefer
+  // suspend evidence when a bucket also contains transport status changes.
+  for (let step = STEP; step <= day; step *= 2) {
+    const buckets = new Map();
+    for (const [i, p] of recent.entries()) {
+      const key = Math.floor(p.t / step);
+      const bucket = buckets.get(key) ?? {};
+      bucket.last = i;
+      if (events[i] && (bucket.event === undefined || p.sleepMs || !recent[bucket.event].sleepMs)) {
+        bucket.event = i;
+      }
+      buckets.set(key, bucket);
+    }
+    const selected = new Set([...buckets.values()].flatMap(({ event, last }) => [event, last]));
+    const display = [];
+    let interrupted = false;
+    for (const [i, p] of recent.entries()) {
+      if (!selected.has(i)) {
+        interrupted ||= p.status !== 'online' || Boolean(p.gap);
+        continue;
+      }
+      display.push({ ...project(p, i), ...(interrupted ? { breakBefore: true } : {}) });
+      interrupted = false;
+    }
+    result.points = display;
+    if (fits()) return result;
+  }
+  result.points = [];
+  return result;
+}
+
 async function readStore(file) {
   try {
     const contents = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -132,6 +183,7 @@ export function createHistorySampler() {
     }
 
     const summaries = [];
+    const budget = Math.floor((WIRE_BUDGET - 100) / Math.max(1, Math.min(MAX_PCS, live.size))) - 1;
     for (const id of ids) {
       const pc = live.get(id);
       const previous = observed.get(id);
@@ -154,14 +206,7 @@ export function createHistorySampler() {
         store.dirty = true;
       }
       if (!pc) continue;
-      summaries.push({
-        id,
-        points: points.filter(({ t }) => t >= now - 24 * HOUR).map((p) => ({
-          t: p.t, status: p.status, gap: p.gap, cpu: p.cpu, memory: p.memory,
-          disk: ratio(p.disk?.used, p.disk?.total), ...(p.sleepMs ? { sleepMs: p.sleepMs } : {}),
-        })),
-        forecast: status === 'online' ? diskForecast(points) : { status: 'unavailable' },
-      });
+      summaries.push(summarize(id, points, status, now, budget));
     }
 
     if (store.dirty) {
