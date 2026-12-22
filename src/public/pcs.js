@@ -1,7 +1,7 @@
 // Fleet scope: normalises snapshot.pcs and renders combined (All PCs) and per-PC views.
 // Pure string renderers so the shell can test them without a DOM. Peer data is untrusted:
 // every string is escaped and every number is checked before it reaches markup.
-import { esc, fmtBytes, fmtUptime } from './fmt.js';
+import { esc, fmtBytes, fmtTokens, fmtUptime } from './fmt.js';
 
 export const VIEWS = ['overview', 'ai', 'agents', 'machine', 'storage'];
 const VIEW_NAMES = { overview: 'Overview', ai: 'AI', agents: 'Agents', machine: 'Machine', storage: 'Storage' };
@@ -74,7 +74,7 @@ export function scopedPCs(pcs, scope) {
 }
 
 export function pcName(pc) {
-  return pc?.hostname || pc?.id || 'Unknown PC';
+  return (pc?.hostname || pc?.id || 'Unknown PC').replace(/(.)\.local$/i, '$1');
 }
 
 function threadState(t) {
@@ -107,17 +107,29 @@ function worktreeList(pc) {
 function thermalInfo(pc) {
   const t = pc.thermal;
   if (t == null) return null;
-  const temp = num(t) ?? num(t.cpuC) ?? num(t.tempC) ?? num(t.celsius);
+  const temp = num(t) ?? num(t.cpuC) ?? num(t.tempC) ?? num(t.celsius)
+    ?? (Array.isArray(t.sensors) ? t.sensors.reduce((max, x) => (num(x?.tempC) !== null && (max === null || x.tempC > max) ? x.tempC : max), null) : null);
   const state = typeof t === 'object' && typeof t.state === 'string' ? t.state : null;
   const sev = temp !== null ? (temp >= 90 ? 'bad' : temp >= 80 ? 'warn' : '')
     : /critical|serious/i.test(state || '') ? (/critical/i.test(state) ? 'bad' : 'warn') : '';
-  return { text: [temp !== null ? `${Math.round(temp)}°C` : '', state || ''].filter(Boolean).join(' · ') || 'Reported', sev };
+  const limit = num(t.speedLimitPct);
+  const text = [temp !== null ? `${Math.round(temp)}°C` : '', state || '', limit !== null ? (limit < 100 ? `CPU limited to ${limit}%` : 'Full speed') : ''].filter(Boolean).join(' · ');
+  return text ? { text, sev } : null;
 }
 
 function pressureInfo(pc) {
   const p = pc.memory?.pressure;
   if (p == null) return null;
   if (num(p) !== null) return { text: `${Math.round(p)}%`, sev: p >= 90 ? 'bad' : p >= 70 ? 'warn' : '' };
+  if (typeof p === 'object') {
+    const some = num(p.someAvg10Pct);
+    if (some !== null) {
+      const full = num(p.fullAvg10Pct);
+      return { text: `${Math.round(some)}% stalled`, sev: full >= 20 ? 'bad' : some >= 40 ? 'warn' : '' };
+    }
+    const free = num(p.freePct);
+    return free === null ? null : { text: `${Math.round(free)}% free`, sev: free <= 5 ? 'bad' : free <= 12 ? 'warn' : '' };
+  }
   const s = String(p);
   return { text: s, sev: /critical|high|red/i.test(s) ? 'bad' : /warn|medium|yellow/i.test(s) ? 'warn' : '' };
 }
@@ -225,17 +237,17 @@ export function navMeta(view, pcs, snapshot) {
 
 /* ---------- Markup helpers ---------- */
 
-function meter(label, value) {
+function meter(label, value, extra = '') {
   const n = round(value);
   const tone = n === null ? 'missing' : n >= 95 ? 'critical' : n >= 85 ? 'high' : '';
   return `<span class="pc-meter ${tone}"><small>${esc(label)}</small>
     <b>${n === null ? MISSING : `${n}%`}</b>
-    <span aria-hidden="true"><i style="width:${n ?? 0}%"></i></span></span>`;
+    <span aria-hidden="true"><i style="width:${n ?? 0}%"></i></span>${extra}</span>`;
 }
 
 const statusChip = (status) => `<span class="pc-status ${esc(status)}">${esc(status)}</span>`;
 const drill = (pc, label, view) =>
-  `<button type="button" class="btn sm" data-scope-select="${esc(pc.id)}"${view ? ` data-view="${esc(view)}"` : ''} data-k="drill-${esc(pc.id)}-${esc(view || '')}">${esc(label)}</button>`;
+  `<button type="button" class="btn" data-scope-select="${esc(pc.id)}"${view ? ` data-view="${esc(view)}"` : ''} data-k="drill-${esc(pc.id)}-${esc(view || '')}">${esc(label)}</button>`;
 const unavailable = (what, pc) => `<p class="fv-missing">${esc(what)} not reported${pc?.platform ? ` by ${esc(pc.platform)}` : ''}</p>`;
 const dl = (rows) => `<dl class="fv-dl">${rows.map(([k, v, cls = '']) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${v ?? MISSING}</dd></div>`).join('')}</dl>`;
 
@@ -297,14 +309,33 @@ function summary(pcs, attention) {
     <span class="${attention.some((a) => a.sev === 'bad') ? 'bad' : attention.length ? 'waiting' : ''}"><b>${attention.length}</b> Need attention</span>${coverage}</div>`;
 }
 
-function attentionList(items) {
+/** 24-hour trace behind a meter. Gaps in the record stay gaps. */
+function trace(history, key) {
+  const pts = Array.isArray(history?.points) ? history.points : [];
+  const end = num(pts.at(-1)?.t);
+  // Under two hours of readings is a dot at the edge, not a trend.
+  if (end === null || !(end - num(pts[0]?.t) >= 7_200_000)) return '';
+  const from = end - 86_400_000;
+  let d = '';
+  let pen = false;
+  for (const p of pts) {
+    const v = num(p?.[key]);
+    if (v === null || num(p?.t) === null || p.t < from) { pen = false; continue; }
+    if (p.gap) pen = false;
+    d += `${pen ? 'L' : 'M'}${(((p.t - from) / 86_400_000) * 100).toFixed(1)} ${(24 - (Math.min(100, Math.max(0, v)) / 100) * 22).toFixed(1)}`;
+    pen = true;
+  }
+  return d ? `<svg class="pc-trace" viewBox="0 0 100 25" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>` : '';
+}
+
+export function attentionList(items) {
   if (!items.length) return '<p class="fv-ok">Nothing needs attention</p>';
   return `<ul class="fv-attention">${items.map((a, i) => `<li class="${a.sev}">
     <button type="button" data-scope-select="${esc(a.scope)}" data-view="${esc(a.tab)}"${a.highlight ? ` data-highlight="${esc(a.highlight)}"` : ''} data-k="att-${i}">
-      <i aria-hidden="true"></i><span>${esc(a.text)}</span><small>${esc(VIEW_NAMES[a.tab])} →</small></button></li>`).join('')}</ul>`;
+      <i aria-hidden="true"></i><span>${esc(a.text)}</span><small>${esc(VIEW_NAMES[a.tab])}</small></button></li>`).join('')}</ul>`;
 }
 
-const BOARD_HEAD = '<div class="pc-columns" aria-hidden="true"><span>Computer</span><span>Status</span><span>CPU</span><span>Memory</span><span>Disk</span><span>T3 threads</span></div>';
+const BOARD_HEAD = '<div class="pc-columns" aria-hidden="true"><span>Computer</span><span>Status</span><span>CPU, 24h</span><span>Memory, 24h</span><span>Disk, 24h</span><span>T3 threads</span></div>';
 
 function counts(pc) {
   if (pc.status !== 'online') return MISSING;
@@ -314,17 +345,19 @@ function counts(pc) {
   return `${pc.threads.length - waiting - failed} running${waiting ? `<em>${waiting} waiting</em>` : ''}${failed ? `<em class="bad">${failed} failed</em>` : ''}`;
 }
 
-function board(pcs, view, now) {
+function board(pcs, view, now, snapshot = null) {
+  const histories = new Map((snapshot?.fleet?.history?.machines || []).map((m) => [m.id, m]));
   return `<div class="pc-list" role="list">${BOARD_HEAD}${pcs.map((pc) => {
     const live = pc.status === 'online';
+    const past = histories.get(pc.id);
     return `<button type="button" role="listitem" class="pc-row" data-scope-select="${esc(pc.id)}" data-view="${esc(view)}" data-k="row-${esc(pc.id)}"
       aria-label="${esc(`Open ${pcName(pc)}`)}">
       <span class="pc-name"><strong>${esc(pcName(pc))}</strong>
         <small>${esc(pc.platform || 'SSH')}${pc.id === 'local' ? ' · Hub' : ''} · ${esc(freshness(pc, now))}</small></span>
       ${statusChip(pc.status)}
-      ${meter('CPU', live ? pc.cpu : null)}
-      ${meter('Memory', live ? pct(pc.memory?.used, pc.memory?.total) : null)}
-      ${meter('Disk', live ? pct(pc.disk?.used, pc.disk?.total) : null)}
+      ${meter('CPU', live ? pc.cpu : null, trace(past, 'cpu'))}
+      ${meter('Memory', live ? pct(pc.memory?.used, pc.memory?.total) : null, trace(past, 'memory'))}
+      ${meter('Disk', live ? pct(pc.disk?.used, pc.disk?.total) : null, trace(past, 'disk'))}
       <span class="pc-runs">${counts(pc)}</span></button>`;
   }).join('')}</div>`;
 }
@@ -344,9 +377,9 @@ function allOverview(pcs, snapshot, now, hostAttention) {
   const more = work.length - shown.length;
   return summary(pcs, attention)
     + section('Needs attention', attentionList(attention))
-    + section('Computers', board(pcs, 'overview', now))
+    + section('Computers', board(pcs, 'overview', now, snapshot))
     + section('Active work', shown.length
-      ? `<ul class="fv-threads">${shown.map(({ t, pc }) => threadRow(t, pc, now, true)).join('')}</ul>${more > 0 ? `<a class="link-btn" href="#agents" data-goto="agents">${more} more in Agents →</a>` : ''}`
+      ? `<ul class="fv-threads">${shown.map(({ t, pc }) => threadRow(t, pc, now, true)).join('')}</ul>${more > 0 ? `<a class="link-btn" href="#agents" data-goto="agents">${more} more in Agents</a>` : ''}`
       : `<p class="fv-missing">${pcs.some((p) => p.status === 'online' && Array.isArray(p.threads)) ? 'No active threads' : 'T3 data unavailable'}</p>`);
 }
 
@@ -365,13 +398,16 @@ function accountRows(accounts) {
     const s = round(a.sessionUsedPct);
     const w = round(a.weeklyUsedPct);
     const state = a.limitReached ? '<span class="tag bad">At limit</span>' : a.status === 'error' ? '<span class="tag warn">Error</span>' : a.status === 'untracked' ? '<span class="tag">Untracked</span>' : '';
-    return `<li><span class="fv-acct">${esc(a.label || a.id || 'Account')}${state}</span>${meter('5h', s)}${meter('Week', w)}</li>`;
+    return `<li><span class="fv-acct">${esc(a.label || a.id || 'Account')}${state}</span>${meter('5h used', s)}${meter('Week used', w)}</li>`;
   }).join('')}</ul>`;
 }
 
 function usageLine(pc) {
   const u = pc.usage;
   if (u == null) return null;
+  const day = num(u.total?.today?.tokens);
+  const week = num(u.total?.week?.tokens);
+  if (day !== null && week !== null) return `${fmtTokens(day)} tokens today, ${fmtTokens(week)} in 7 days`;
   const tokens = num(u.totalTokens) ?? num(u.tokens) ?? num(u.today?.tokens);
   return tokens !== null ? `${Intl.NumberFormat().format(tokens)} tokens` : 'Reported';
 }
@@ -410,8 +446,8 @@ function machineRows(pc, now) {
   ];
 }
 
-function allMachine(pcs, now) {
-  return section('Capacity', board(pcs, 'machine', now))
+function allMachine(pcs, snapshot, now) {
+  return section('Capacity', board(pcs, 'machine', now, snapshot))
     + `<div class="fv-cards">${pcs.map((pc) => `<article class="fv-card">
       <div class="fv-head"><h2>${esc(pcName(pc))}</h2>${statusChip(pc.status)}${drill(pc, 'Open', 'machine')}</div>
       ${pc.status === 'online' ? '' : '<p class="fv-missing">Last known system</p>'}${dl(machineRows(pc, now))}</article>`).join('')}</div>`;
@@ -439,7 +475,7 @@ function peerHeader(pc, now) {
         : 'No response over SSH. Retrying automatically.';
   return `<div class="pc-title"><div><h2>${esc(pcName(pc))}</h2>
     <p>${statusChip(pc.status)} <span class="fv-fresh">${esc(pc.platform || 'SSH')} · ${esc(freshness(pc, now))}</span></p></div>
-    <button type="button" class="btn" data-scope-select="all" data-k="back-all">← All PCs</button></div>
+    <button type="button" class="btn" data-scope-select="all" data-k="back-all">All PCs</button></div>
     <p class="fv-note">${esc(note)}</p>`;
 }
 
@@ -487,12 +523,12 @@ export function renderScopeView(view, scope, pcs, { snapshot = null, now = Date.
   if (scope === 'all') {
     if (view === 'agents') return allAgents(pcs, snapshot, now);
     if (view === 'ai') return allAI(pcs, snapshot, now);
-    if (view === 'machine') return allMachine(pcs, now);
+    if (view === 'machine') return allMachine(pcs, snapshot, now);
     if (view === 'storage') return allStorage(pcs, now);
     return allOverview(pcs, snapshot, now, hostAttention);
   }
   const pc = pcs.find((p) => p.id === scope);
-  if (!pc) return '<p class="fv-missing">This PC is no longer configured.</p><button type="button" class="btn" data-scope-select="all">← All PCs</button>';
+  if (!pc) return '<p class="fv-missing">This PC is no longer configured.</p><button type="button" class="btn" data-scope-select="all">All PCs</button>';
   if (pc.id === 'local') return '';
   return peerView(view, pc, snapshot, now);
 }

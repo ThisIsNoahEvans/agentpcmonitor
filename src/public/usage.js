@@ -1,5 +1,5 @@
 // Sortable, searchable Project Usage view + optional Overview usage widget.
-import { esc, fmtClock, fmtTokens } from './fmt.js';
+import { esc, fmtClock, fmtTokens, setHtml, sortHead } from './fmt.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,9 +19,9 @@ function spark(values) {
 }
 
 function trendHtml(p) {
-  if (p == null) return '<span class="sub">—</span>';
-  if (p === 0) return '<span class="sub">0%</span>';
-  return `<span class="${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`;
+  if (p == null) return '';
+  if (p === 0) return 'Level';
+  return `${p > 0 ? 'Up' : 'Down'} ${Math.abs(p)}%`;
 }
 
 function sortProjects(list) {
@@ -46,7 +46,7 @@ function renderOverviewWidget(u) {
   }
   if (meta) meta.textContent = `${fmtTokens(u.total.today.tokens)} today · ${fmtTokens(u.total.week.tokens)} 7d`;
   const top = [...u.projects].sort((a, b) => b.week.tokens - a.week.tokens).slice(0, 6);
-  el.innerHTML = `<table>${top.map((p) => `<tr><td>${esc(p.title)}</td><td class="r num">${fmtTokens(p.today.tokens)}</td><td class="r num muted">${fmtTokens(p.week.tokens)} 7d</td></tr>`).join('')}</table>`;
+  el.innerHTML = `<table>${top.map((p) => `<tr><td>${esc(p.title)}</td><td class="r num">${fmtTokens(p.today.tokens)}</td><td class="r num muted">${fmtTokens(p.week.tokens)} in 7d</td></tr>`).join('')}</table>`;
 }
 
 export function renderUsage(u = latest) {
@@ -72,21 +72,15 @@ export function renderUsage(u = latest) {
   const q = query.trim().toLowerCase();
   const filtered = sortProjects(q ? u.projects.filter((p) => p.title.toLowerCase().includes(q)) : u.projects);
   const hasTrend = u.projects.some((p) => p.trendPct != null);
-  const cell = (r) => `${fmtTokens(r.tokens)}${r.costUsd !== null ? `<div class="sub">$${r.costUsd.toFixed(2)}</div>` : ''}`;
-  const arrow = (k) => (sortKey === k ? (sortDir > 0 ? ' ↑' : ' ↓') : '');
-  const th = (k, label, extraCls = '') =>
-    `<th class="sortable ${sortKey === k ? 'sorted' : ''} ${extraCls}" data-sort="${k}">${label}${arrow(k)}</th>`;
+  const amount = (label, r) => `<td class="num" data-label="${label}">${fmtTokens(r.tokens)}${r.costUsd !== null ? `<small>$${r.costUsd.toFixed(2)}</small>` : ''}</td>`;
+  const th = (k, label, cls = '') => sortHead(k, label, sortKey, sortDir, cls);
+  const row = (title, d, trend, chart) => `<tr><td class="lead"><b>${esc(title)}</b></td>${amount('Today', d.today)}${amount('7 days', d.week)}${hasTrend ? `<td class="num${trend ? '' : ' nil'}" data-label="Trend">${trend || '—'}</td>` : ''}<td class="spark-cell">${chart}</td></tr>`;
 
-  const row = (title, d, t, extra = '', cls = '') =>
-    `<tr class="${cls}"><td title="${esc(title)}">${esc(title)}</td><td>${cell(d.today)}</td><td>${cell(d.week)}</td>${hasTrend ? `<td class="hide-sm">${t === undefined ? '' : trendHtml(t)}</td>` : ''}<td class="hide-sm">${extra}</td></tr>`;
-
-  const rows = filtered.map((p) => row(p.title, p, p.trendPct, spark(p.daily))).join('');
-
-  body.innerHTML = `<table class="usage-table" title="Input + output + cache writes">
-    <thead><tr>${th('title', 'Project')}${th('today', 'Today')}${th('week', '7 days')}${hasTrend ? th('trend', 'Trend', 'hide-sm') : ''}<th class="hide-sm">7d</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="5" class="empty">No matching projects</td></tr>'}</tbody>
-    <tfoot>${row('Total', u.total, undefined, spark(u.dailyTotals.slice(7)), 'total')}</tfoot>
-  </table>`;
+  setHtml(body, filtered.length ? `<table class="data usage-table">
+    <thead><tr>${th('title', 'Project')}${th('today', 'Today', 'num')}${th('week', '7 days', 'num')}${hasTrend ? th('trend', 'Trend', 'num') : ''}<th class="num">Daily</th></tr></thead>
+    <tbody>${filtered.map((p) => row(p.title, p, trendHtml(p.trendPct), spark(p.daily))).join('')}</tbody>
+    <tfoot>${row('All projects', u.total, '', spark(u.dailyTotals.slice(7)))}</tfoot>
+  </table><p class="note">Tokens count input, output and cache writes.</p>` : '<div class="empty">No projects match this search</div>');
 }
 
 $('usage-search')?.addEventListener('input', (e) => {
@@ -95,7 +89,7 @@ $('usage-search')?.addEventListener('input', (e) => {
 });
 
 $('usage-body')?.addEventListener('click', (e) => {
-  const th = e.target.closest('th[data-sort]');
+  const th = e.target.closest('[data-sort]');
   if (!th) return;
   const k = th.dataset.sort;
   if (sortKey === k) sortDir *= -1;

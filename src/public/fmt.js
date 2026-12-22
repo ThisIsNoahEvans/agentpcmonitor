@@ -9,7 +9,44 @@ export const C = {
   warn: 'var(--warn)',
   bad: 'var(--bad)',
   muted: 'var(--faint)',
+  meter: 'var(--meter)',
 };
+
+const ICONS = {
+  star: '<path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>',
+  x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
+};
+export const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+
+/** Marks one option of a segmented control as chosen. */
+export function press(el, on) {
+  if (!el) return;
+  el.classList.toggle('active', on);
+  el.setAttribute('aria-pressed', String(on));
+}
+
+/** Sortable column header: a real button, with the direction announced through aria-sort. */
+export const sortHead = (key, label, sortKey, sortDir, cls = '') => {
+  const on = key === sortKey;
+  return `<th class="${cls}"${on ? ` aria-sort="${sortDir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}" data-k="sort-${key}">${label}${on ? icon(sortDir > 0 ? 'up' : 'down') : ''}</button></th>`;
+};
+
+/** Attributes for a non-button element that opens something: focusable, and keeps focus across re-renders. */
+export const opens = (key) => `role="button" tabindex="0" data-k="${esc(key)}"`;
+
+/** Replaces markup only when it changed and keeps keyboard focus on the same control. */
+export function setHtml(el, html) {
+  if (!el || el.__html === html) return;
+  const key = el.contains(document.activeElement) ? document.activeElement.dataset?.k : null;
+  el.__html = html;
+  el.innerHTML = html;
+  if (key) el.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
 
 const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC_MAP[c]);

@@ -3,13 +3,13 @@ import { actionsEnabled, confirmDialog, invokeAction, onActionsReady, restartRun
 import { bindSparkHover, sparkShell, updateSpark } from './charts.js';
 import {
   accountHeadroom, accountMaxUsed, ago, barHtml, C, cappedReset, esc, fmtBytes, fmtClock,
-  fmtEta, fmtRate, fmtTemp, fmtTempPrecise, fmtUptime, isLimitErr, levelColor, limitErrLabel,
-  pdot, resetIn, setText, sevClass, shortModel, shortWorkspace, tempSev,
+  fmtEta, fmtTemp, fmtTempPrecise, fmtUptime, icon, isLimitErr, levelColor, limitErrLabel,
+  opens, pdot, press, resetIn, setHtml, setText, shortModel, shortWorkspace, tempSev,
 } from './fmt.js';
 import { getForecasts } from './forecast.js';
 import { getPrefs, OVERVIEW_WIDGETS, setPref, subscribePrefs, toggleHideAccount, togglePinAccount } from './prefs.js';
-import { applyFleetDelta, combinedAttention, fleetAttention, navMeta, normalizePCs, renderScopeView, scopedPCs } from './pcs.js';
-import { configurePCs, getActiveTab, getScope, isMulti, selectScope } from './tabs.js';
+import { applyFleetDelta, attentionList, combinedAttention, fleetAttention, navMeta, normalizePCs, renderScopeView, scopedPCs } from './pcs.js';
+import { configurePCs, getActiveTab, getScope, isMulti, selectScope, setSubSeverity } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -57,13 +57,11 @@ export function togglePause() {
 
 function updateLiveIndicator() {
   const btn = $('btn-live');
-  const topBtn = $('btn-top-live');
   const txt = $('live-text');
   const hint = $('live-action');
-  if (topBtn) {
-    topBtn.classList.toggle('paused', paused);
-    topBtn.classList.toggle('off', !paused && streamStatus === 'off');
-  }
+  setText($('more-live-text'), paused ? 'Resume live updates' : 'Pause live updates');
+  // The bar says so whenever the numbers on screen are not live.
+  document.body.dataset.stream = paused ? 'paused' : streamStatus;
   if (!btn) return;
   btn.classList.toggle('paused', paused);
   btn.classList.toggle('off', !paused && streamStatus === 'off');
@@ -189,7 +187,7 @@ function mountHero(coreCount, gpuAvailable, hasNvme, showCores, hideUnavailableG
 
   const diskCard = $('m-disk');
   diskCard.innerHTML = `
-    <div class="m-top"><span class="m-label">Storage &amp; I/O</span><span class="m-top-right num" data-r="free"></span></div>
+    <div class="m-top"><span class="m-label">Disk</span><span class="m-top-right num" data-r="free"></span></div>
     <div class="m-val-row"><span class="m-val num" data-r="val">–</span><span class="m-unit">%</span><span class="m-sub num" data-r="sub"></span></div>
     <div class="m-bars">
       <div class="barrow"><span>Root /</span><div class="bar"><span class="bar-fill" data-r="rootBar"></span></div><span class="num" data-r="rootFree"></span></div>
@@ -306,7 +304,7 @@ function renderHero(s) {
       }
     }
   }
-  setText(h.cpu.info, `${cpu.cores}T · ${(cpu.avgMhz / 1000).toFixed(1)} GHz`);
+  setText(h.cpu.info, `${cpu.cores} threads · ${(cpu.avgMhz / 1000).toFixed(1)} GHz`);
   setText(h.cpu.load, String(cpu.loadAvg[0]));
 
   // Memory
@@ -341,11 +339,11 @@ function renderHero(s) {
   setText(h.disk.sub, root ? `${fmtBytes(root.usedBytes)} / ${fmtBytes(root.totalBytes)}` : '');
   h.disk.card.dataset.sev = root && root.usedPct >= 95 ? 'bad' : root && root.usedPct >= 85 ? 'warn' : '';
   if (root) {
-    updateBarSpan(h.disk.rootBar, root.usedPct, levelColor(root.usedPct, 80, 92) || C.disk);
+    updateBarSpan(h.disk.rootBar, root.usedPct, levelColor(root.usedPct, 80, 92) || C.meter);
     setText(h.disk.rootFree, `${fmtBytes(root.availBytes)}`);
   }
   if (nvme && h.disk.nvmeBar) {
-    updateBarSpan(h.disk.nvmeBar, nvme.usedPct, levelColor(nvme.usedPct, 80, 92) || C.disk);
+    updateBarSpan(h.disk.nvmeBar, nvme.usedPct, levelColor(nvme.usedPct, 80, 92) || C.meter);
     setText(h.disk.nvmeFree, `${fmtBytes(nvme.availBytes)}`);
   }
   const fmtShortIo = (b) => {
@@ -382,13 +380,13 @@ function syncLimitsModeButtons() {
   const mode = getPrefs().limitsMode;
   for (const group of document.querySelectorAll('[data-limits-mode]')) {
     for (const b of group.querySelectorAll('button[data-mode]')) {
-      b.classList.toggle('active', b.dataset.mode === mode);
+      press(b, b.dataset.mode === mode);
     }
   }
 }
 
 function meterColor(usedPct) {
-  return usedPct >= 90 ? C.bad : usedPct >= 70 ? C.warn : C.ok;
+  return usedPct >= 90 ? C.bad : usedPct >= 70 ? C.warn : C.meter;
 }
 
 function displayPct(usedPct, mode) {
@@ -399,16 +397,17 @@ function displayPct(usedPct, mode) {
 
 function compactLimitRow(a, mode, pins, fMap) {
   const pinned = pins.has(a.id);
-  const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>${pinned ? '<span class="pin-mark" title="Pinned">★</span>' : ''}`;
+  const name = `${pdot(a)}<span class="name">${esc(a.label)}</span>${pinned ? `<span class="pin-mark" title="Pinned">${icon('star', 'fill')}</span>` : ''}`;
+  const open = `data-acct="${esc(a.id)}" ${opens(`acct-${a.id}`)}`;
 
   if (a.status === 'untracked') {
-    return `<div class="cl err" data-acct="${esc(a.id)}"><span class="cl-n">${name}</span><span class="cl-note">untracked</span></div>`;
+    return `<div class="cl err" ${open}><span class="cl-n">${name}</span><span class="cl-note">Not tracked</span></div>`;
   }
   if (isLimitErr(a)) {
-    return `<div class="cl err" data-acct="${esc(a.id)}" title="${esc(a.note || '')}"><span class="cl-n">${name}</span><span class="cl-note warn">${limitErrLabel(a)}</span></div>`;
+    return `<div class="cl err" ${open} title="${esc(a.note || '')}"><span class="cl-n">${name}</span><span class="cl-note warn">${limitErrLabel(a)}</span></div>`;
   }
   if (!Number.isFinite(a.sessionUsedPct) && !Number.isFinite(a.weeklyUsedPct)) {
-    return `<div class="cl err" data-acct="${esc(a.id)}"><span class="cl-n">${name}</span><span class="cl-note">checking…</span></div>`;
+    return `<div class="cl err" ${open}><span class="cl-n">${name}</span><span class="cl-note">Checking…</span></div>`;
   }
 
   const mini = (used, label, short, winKey) => {
@@ -421,7 +420,7 @@ function compactLimitRow(a, mode, pins, fMap) {
   };
 
   const resetTip = a.limitReached ? ` · resets ${cappedReset(a)}` : '';
-  return `<div class="cl ${a.limitReached ? 'capped' : ''}" data-acct="${esc(a.id)}" title="${esc(`${a.label}${resetTip}`)}">
+  return `<div class="cl ${a.limitReached ? 'capped' : ''}" ${open} title="${esc(`${a.label}${resetTip}`)}">
     <span class="cl-n">${name}</span>
     ${mini(a.sessionUsedPct, a.sessionLabel || '5-hour', '5h', 'session')}
     ${mini(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', 'wk', 'weekly')}
@@ -438,8 +437,8 @@ function fullLimitRow(a, mode, pins, fMap) {
   else if (a.status === 'untracked') tag = '<span class="tag">Untracked</span>';
   else if (a.plan) tag = `<span class="tag">${esc(a.plan)}</span>`;
 
-  const pinBtn = `<button type="button" class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-acct="${esc(a.id)}" title="${pinned ? 'Unpin from Overview' : 'Pin to Overview'}">${pinned ? '★' : '☆'}</button>`;
-  const name = `<div class="lt-name">${pinBtn}${pdot(a)}<span class="name" data-acct="${esc(a.id)}" style="cursor:pointer">${esc(a.label)}</span>${tag}</div>`;
+  const pinBtn = `<button type="button" class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-acct="${esc(a.id)}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(a.label)}" title="${pinned ? 'Unpin from Overview' : 'Pin to Overview'}" data-k="pin-${esc(a.id)}">${icon('star', pinned ? 'fill' : '')}</button>`;
+  const name = `<div class="lt-name">${pinBtn}${pdot(a)}<button type="button" class="name" data-acct="${esc(a.id)}" data-k="acct-${esc(a.id)}">${esc(a.label)}</button>${tag}</div>`;
 
   if (a.status === 'untracked') {
     return `<div class="lt-row muted-row">${name}<div class="lt-note muted">No limit API</div></div>`;
@@ -461,7 +460,7 @@ function fullLimitRow(a, mode, pins, fMap) {
       </div>
       ${barHtml(ok ? val : 0, col)}
       <div class="lw-sub">
-        <span>${esc(ok ? resetIn(resetIso) : '')}</span>
+        <span>${esc(ok && resetIso ? `Resets ${resetIn(resetIso)}`.replace('Resets resetting', 'Resetting now') : '')}</span>
         ${eta ? `<span class="lw-eta">~${fmtEta(eta.etaMs)} to cap</span>` : ''}
       </div>
     </div>`;
@@ -518,7 +517,7 @@ function renderLimits(l, force = false) {
 
   const readyCount = l.accounts.filter((a) => !a.limitReached && !isLimitErr(a) && a.status !== 'untracked' && accountHeadroom(a) > 10).length;
   const capped = l.accounts.filter((a) => a.limitReached).length;
-  setText($('ov-limits-meta'), `${readyCount} ready${capped ? ` · ${capped} capped` : ''}`);
+  setText($('ov-limits-meta'), `${readyCount} ready${capped ? ` · ${capped} at limit` : ''}`);
 
   // Overview widget
   const compactEl = $('limits-compact');
@@ -528,9 +527,9 @@ function renderLimits(l, force = false) {
     if (ovLimitsFilter === 'ready') ovList = ovList.filter((a) => accountHeadroom(a) > 10);
     const sortMode = mode === 'left' ? 'headroom' : 'pressure';
     ovList = sortAccounts(ovList, sortMode, pins);
-    compactEl.innerHTML = ovList.length
+    setHtml(compactEl, ovList.length
       ? ovList.map((a) => compactLimitRow(a, mode, pins, fMap)).join('')
-      : '<div class="empty">No matching accounts</div>';
+      : '<div class="empty">No accounts match this filter</div>');
   }
 
   // Full AI view
@@ -539,7 +538,7 @@ function renderLimits(l, force = false) {
     const pBar = $('ai-providers');
     if (pBar) {
       const chips = ['all', ...providers];
-      pBar.innerHTML = chips.map((p) => `<button type="button" class="pill ${aiProvider === p ? 'active' : ''}" data-prov="${esc(p)}">${p === 'all' ? 'All' : esc(p)}</button>`).join('');
+      setHtml(pBar, chips.map((p) => `<button type="button" class="pill" aria-pressed="${aiProvider === p}" data-prov="${esc(p)}" data-k="prov-${esc(p)}">${p === 'all' ? 'All' : esc(p)}</button>`).join(''));
     }
     const q = aiQuery.trim().toLowerCase();
     let list = l.accounts.filter((a) => {
@@ -549,9 +548,9 @@ function renderLimits(l, force = false) {
       return true;
     });
     list = sortAccounts(list, aiSort, pins);
-    $('limits-grid').innerHTML = list.length
+    setHtml($('limits-grid'), list.length
       ? list.map((a) => fullLimitRow(a, mode, pins, fMap)).join('')
-      : '<div class="empty">No matching accounts</div>';
+      : '<div class="empty">No accounts match this filter</div>');
   }
 }
 
@@ -566,7 +565,7 @@ function agentRowHtml(a, idx) {
   const badge = issues.length
     ? `<span class="tag bad">${esc(issues.map((i) => HEALTH_LABEL[i.kind] || i.kind).join(' · '))}</span>`
     : '';
-  return `<div class="agent-row ${issues.length ? 'alert-row' : ''}" data-agent-idx="${idx}">
+  return `<div class="agent-row" data-agent-idx="${idx}" ${opens(`agent-${a.pid}`)}>
     <div class="agent-primary">${pdot(a)}<span>${esc(workspace)}</span>${badge}</div>
     <div class="agent-sub">${esc(a.account || a.provider)}${a.model ? ` · ${esc(shortModel(a.model))}` : ''}${treeProcs}</div>
     <div class="agent-stats num"><b>${a.cpuPct.toFixed(0)}%</b><small>${fmtBytes(a.tree?.rssBytes || a.rssBytes)}</small></div>
@@ -578,11 +577,11 @@ function renderT3(t3, force = false) {
   if (!force && renderedRevs.t3 === revs.t3) return;
   renderedRevs.t3 = revs.t3;
 
-  setText($('t3-meta'), `${t3.service.active ? 'active' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
+  setText($('t3-meta'), `T3 Code ${t3.service.active ? 'running' : t3.service.state} · ${fmtBytes(t3.service.memoryBytes)}`);
   setText($('ov-agents-meta'), `${t3.agents.length} running`);
 
   const stuckHtml = (t3.health?.stuck || []).map((r) => `
-    <div class="agent-row warn-row">
+    <div class="agent-row">
       <div class="agent-primary"><span class="tag warn">Stuck ${r.idleMin}m</span><span>${esc(r.project || r.title || 'Thread')}</span></div>
       <div class="agent-sub">${esc(r.title || '')}</div>
     </div>`).join('');
@@ -592,10 +591,10 @@ function renderT3(t3, force = false) {
 
   const body = stuckHtml + (sortedAgents.length
     ? sortedAgents.map(({ a, origIdx }) => agentRowHtml(a, origIdx)).join('')
-    : '<div class="empty">No agents running</div>');
+    : '<div class="empty">No agent processes running</div>');
 
-  if ($('ov-agents')?.offsetParent) $('ov-agents').innerHTML = body;
-  if (getActiveTab() === 'agents' && $('agents')) $('agents').innerHTML = body;
+  if ($('ov-agents')?.offsetParent) setHtml($('ov-agents'), body);
+  if (getActiveTab() === 'agents') setHtml($('agents'), body);
 }
 
 /* ---------- GitHub Runners ---------- */
@@ -609,8 +608,8 @@ function renderRunners(rd, force = false) {
 
   const { runners, summary, alerts } = rd;
   const downCount = runners.filter((r) => !r.service.active).length;
-  setText($('runners-meta'), `${summary.busy}/${summary.total} busy${downCount ? ` · ${downCount} down` : ''} · ${fmtBytes(summary.totalWorkBytes)} _work`);
-  setText($('ov-runners-meta'), `${summary.busy}/${summary.active ?? summary.total} busy${downCount ? ` · ${downCount} down` : ''}`);
+  setText($('runners-meta'), `${summary.busy}/${summary.total} busy${downCount ? ` · ${downCount} offline` : ''} · ${fmtBytes(summary.totalWorkBytes)} of work files`);
+  setText($('ov-runners-meta'), `${summary.busy}/${summary.active ?? summary.total} busy${downCount ? ` · ${downCount} offline` : ''}`);
 
   // Overview adaptive widget: busy jobs listed first, then compact matrix
   const ovEl = $('ov-runners');
@@ -620,14 +619,14 @@ function renderRunners(rd, force = false) {
     } else {
       const busyRunners = runners.filter((r) => r.busy);
       const busyHtml = busyRunners.length
-        ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}"><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
+        ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}" ${opens(`busy-${r.name}`)}><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
         : '';
       const matrix = `<div class="runner-matrix">${runners.map((r) => {
         const st = runnerState(r);
         const short = r.name.replace(/^.*-(\d+)$/, '#$1');
-        return `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
+        return `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" data-k="rm-${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
       }).join('')}</div>`;
-      ovEl.innerHTML = busyHtml + matrix;
+      setHtml(ovEl, busyHtml + matrix);
     }
   }
 
@@ -637,47 +636,51 @@ function renderRunners(rd, force = false) {
     const otherAlerts = alerts.filter((a) => !/inactive|dead|down/i.test(a.message));
     const banners = [];
     if (downNames.length === 1) banners.push(`<div class="banner bad">${esc(downNames[0])} is offline</div>`);
-    else if (downNames.length > 1) banners.push(`<div class="banner bad">${downNames.length} runners offline (${esc(downNames.join(', '))})</div>`);
+    else if (downNames.length > 1) banners.push(`<div class="banner bad">${downNames.length} of ${runners.length} runners are offline. Their services are not running.</div>`);
     for (const a of otherAlerts.slice(0, 2)) {
       banners.push(`<div class="banner ${a.severity === 'error' ? 'bad' : 'warn'}">${esc(a.message)}</div>`);
     }
-    $('runners-alerts').innerHTML = banners.join('');
+    setHtml($('runners-alerts'), banners.join(''));
 
     const issueCount = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0).length;
     const issBtn = document.querySelector('#runners-filter button[data-f="issues"]');
-    if (issBtn) issBtn.textContent = issueCount ? `Issues (${issueCount})` : 'Issues';
+    if (issBtn) issBtn.innerHTML = `Issues<span class="n num">${issueCount}</span>`;
     let list = runners;
     if (runnersFilter === 'busy') list = runners.filter((r) => r.busy);
     else if (runnersFilter === 'issues') list = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0);
 
     const canAct = actionsEnabled();
-    $('runners-grid').innerHTML = list.length
+    setHtml($('runners-grid'), list.length
       ? list.map((r) => {
           const st = runnerState(r);
-          const job = r.busy && r.currentJob ? esc(r.currentJob) : r.lastJob ? esc(r.lastJob.name) : '<span class="faint">Idle</span>';
+          const job = r.busy && r.currentJob ? esc(r.currentJob) : r.lastJob ? esc(r.lastJob.name) : '<span class="faint">No job yet</span>';
           const res = r.lastJob?.result?.toLowerCase();
           const last = r.busy
-            ? '<span class="rl-res busy">running</span>'
+            ? '<span class="rl-res busy">Running</span>'
             : r.lastJob
-              ? `<span class="rl-res ${res === 'succeeded' ? 'ok' : 'fail'}">${res === 'succeeded' ? '✓' : '✕'} ${ago(r.lastJob.finishedAt)}</span>`
+              ? `<span class="rl-res ${res === 'succeeded' ? 'ok' : 'fail'}">${res === 'succeeded' ? 'Passed' : 'Failed'} ${ago(r.lastJob.finishedAt)} ago</span>`
               : '<span></span>';
           const restartBtn = canAct && r.service?.unit
-            ? `<button type="button" class="btn ghost xs" data-restart-unit="${esc(r.service.unit)}" data-restart-name="${esc(r.name)}" title="Restart runner">↻</button>`
-            : '<span></span>';
-          return `<div class="rl ${st}" data-runner="${esc(r.name)}">
+            ? `<button type="button" class="icon-btn" data-k="restart-${esc(r.name)}" aria-label="Restart ${esc(r.name)}" data-restart-unit="${esc(r.service.unit)}" data-restart-name="${esc(r.name)}" title="Restart runner">${icon('refresh')}</button>`
+            : '';
+          return `<div class="rl ${st}" data-runner="${esc(r.name)}" ${opens(`rl-${r.name}`)}>
             <span class="rl-dot"></span>
-            <b>${esc(r.name)}</b>
+            <b>${esc(r.name)}<small>${st === 'down' ? 'Offline' : st === 'busy' ? 'Busy' : 'Idle'}</small></b>
             <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || r.repo || '')}">${job}</span>
             ${last}
-            <span class="rl-work num ${r.workWarn ? 'warn' : ''}">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · ${r.service.nRestarts}↻` : ''}</span>
+            <span class="rl-work num ${r.workWarn ? 'warn' : ''}">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · ${r.service.nRestarts} restarts` : ''}</span>
             ${restartBtn}
           </div>`;
         }).join('')
-      : `<div class="empty">${runners.length ? 'No matching runners' : 'No runners found'}</div>`;
+      : `<div class="empty">${runners.length ? 'No runners match this filter' : 'No runners found'}</div>`);
   }
 }
 
 /* ---------- Thermals & Power ---------- */
+
+const sensorHtml = (c) => c.hist
+  ? `<button type="button" class="sensor ${c.sev}"${c.hist} data-k="s-${esc(c.label)}" title="Show history"><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></button>`
+  : `<div class="sensor ${c.sev}"><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></div>`;
 
 function renderSensors(s) {
   const sensors = s.hardware?.sensors || [];
@@ -701,17 +704,17 @@ function renderSensors(s) {
   }
   if (gpu?.available) {
     if (gpu.tempC != null) chips.push({ label: 'GPU', val: fmtTempPrecise(gpu.tempC, tu), sev: tempSev(gpu.tempC, 'GPU'), hist: ' data-history="m-gpu" data-metric="gpuTemp"' });
-    if (gpu.powerDrawW != null) chips.push({ label: 'GPU pwr', val: `${Math.round(gpu.powerDrawW)}/${Math.round(gpu.powerLimitW || 0)}W`, sev: '', hist: ' data-history="m-gpu"' });
+    if (gpu.powerDrawW != null) chips.push({ label: 'GPU power', val: `${Math.round(gpu.powerDrawW)} / ${Math.round(gpu.powerLimitW || 0)} W`, sev: '', hist: ' data-history="m-gpu"' });
   }
   if (pwr?.watts != null) {
-    chips.push({ label: 'CPU pwr', val: `${Math.round(pwr.watts)} W`, sev: '', hist: '' });
+    chips.push({ label: 'CPU power', val: `${Math.round(pwr.watts)} W`, sev: '', hist: '' });
   }
 
   if (getActiveTab() === 'machine' && $('sensors-strip')) {
-    $('sensors-strip').innerHTML = chips.map((c) => `<div class="s-pill ${c.sev}${c.hist ? ' clickable' : ''}"${c.hist}><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></div>`).join('');
+    setHtml($('sensors-strip'), chips.map(sensorHtml).join('') || '<div class="empty">No sensors reported</div>');
   }
   if ($('ov-thermals')?.offsetParent) {
-    $('ov-thermals').innerHTML = chips.slice(0, 8).map((c) => `<div class="sensor-chip ${c.sev}${c.hist ? ' clickable' : ''}"${c.hist}><span>${esc(c.label)}</span><b class="num">${esc(c.val)}</b></div>`).join('') || '<div class="empty">No sensors</div>';
+    setHtml($('ov-thermals'), chips.slice(0, 8).map(sensorHtml).join('') || '<div class="empty">No sensors reported</div>');
   }
 }
 
@@ -735,25 +738,25 @@ function renderProcs(force = false) {
   if (getActiveTab() !== 'machine') return;
   const raw = procMode === 'cpu' ? snap.processes.topCpu : snap.processes.topMem;
   const q = procQuery.trim().toLowerCase();
-  const list = (q ? raw.filter((p) => `${p.comm} ${p.cmd} ${p.pid}`.toLowerCase().includes(q)) : raw).slice(0, 15);
+  const list = (q ? raw.filter((p) => `${p.comm} ${p.cmd} ${p.pid}`.toLowerCase().includes(q)) : raw).slice(0, 25);
   const canAct = actionsEnabled();
 
-  const header = '<div class="proc proc-head"><span>Process</span><span class="n">PID</span><span class="n">CPU</span><span class="n">RAM</span></div>';
+  const header = '<div class="proc proc-head"><span>Process</span><span class="n pid">PID</span><span class="n">CPU</span><span class="n">RAM</span></div>';
   const rows = list.map((p) => {
     const open = expandedProcPid === p.pid;
     const stopBtn = canAct
-      ? `<button type="button" class="btn danger xs" data-stop-pid="${p.pid}" data-stop-comm="${esc(p.comm)}">Stop</button>`
+      ? `<button type="button" class="btn danger" data-stop-pid="${p.pid}" data-stop-comm="${esc(p.comm)}">Stop</button>`
       : '';
-    return `<div class="proc" data-proc-pid="${p.pid}">
+    return `<div class="proc" data-proc-pid="${p.pid}" aria-expanded="${open}" ${opens(`proc-${p.pid}`)}>
       <span class="pn" title="${esc(p.cmd)}">${esc(p.comm)}</span>
-      <span class="n num mono faint">${p.pid}</span>
+      <span class="n mono faint pid">${p.pid}</span>
       <span class="n num">${p.cpuPct.toFixed(1)}%</span>
       <span class="n num">${fmtBytes(p.rssBytes)}</span>
-      ${open ? `<div class="proc-detail"><code>${esc(p.cmd || p.comm)}</code>${stopBtn}</div>` : ''}
+      ${open ? `<div class="proc-detail"><code>PID ${p.pid} · ${esc(p.cmd || p.comm)}</code>${stopBtn}</div>` : ''}
     </div>`;
   }).join('');
 
-  $('procs').innerHTML = header + (rows || '<div class="empty">No matching processes</div>');
+  setHtml($('procs'), rows ? header + rows : '<div class="empty">No processes match this search</div>');
 }
 
 /* ---------- Storage, SMART, Docker ---------- */
@@ -768,7 +771,7 @@ function renderSmart(sm) {
     return;
   }
   if (sm.state !== 'ok') {
-    setText(meta, sm.state === 'missing' ? 'smartctl unavailable' : sm.state);
+    setText(meta, { missing: 'smartctl not installed', denied: 'needs permission', none: 'no drives found' }[sm.state] || sm.state);
     el.innerHTML = `<div class="small muted" title="${esc(sm.hint || '')}">${esc(sm.state === 'missing' ? 'Install smartmontools for drive wear & health.' : sm.hint || 'Unavailable')}</div>`;
     return;
   }
@@ -783,7 +786,7 @@ function renderSmart(sm) {
         <b>${esc(d.model || d.device)}</b>
         <span class="num ${bad ? 'tag bad' : ''}">${bad ? 'Attention' : wear == null ? 'OK' : `${wear}% worn`}</span>
       </div>
-      ${wear == null ? '' : barHtml(wear, bad ? C.bad : levelColor(wear) || C.gpu)}
+      ${wear == null ? '' : barHtml(wear, bad ? C.bad : levelColor(wear) || C.meter)}
       <div class="small muted" style="margin-top:4px">${d.availableSpare == null ? '' : `${d.availableSpare}% spare · `}${d.bytesWritten == null ? '' : `${fmtBytes(d.bytesWritten)}${rate} · `}${d.powerOnHours ?? '?'}h · ${esc(errs)}</div>
     </div>`;
   }).join('');
@@ -804,7 +807,7 @@ function renderStorage(storage, docker, force = false) {
       const fc = dMap.get(f.mount);
       return `<div>
         <div class="dh"><b>${esc(f.mount)}</b><span class="num">${fmtBytes(f.availBytes)} free${fc ? ` · <span class="tag warn">~${fmtEta(fc.etaMs)}</span>` : ''}</span></div>
-        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.disk)}
+        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.meter)}
       </div>`;
     }).join('');
   }
@@ -819,12 +822,12 @@ function renderStorage(storage, docker, force = false) {
     const fs = (storage.filesystems || []).filter((f) => f.filesystem.startsWith('/dev/') && !f.mount.startsWith('/boot'));
     $('fs-list').innerHTML = fs.map((f) => {
       const fc = dMap.get(f.mount);
-      return `<div class="fs-row" data-history="m-disk" data-metric="disk">
+      return `<div class="fs-row"${f.mount === '/' ? ` data-history="m-disk" data-metric="disk" ${opens('fs-root')}` : ''}>
         <div class="dh">
           <span class="dh-left"><b>${esc(f.mount)}</b><span class="faint mono small">${esc(f.filesystem.replace('/dev/', ''))}</span>${fc ? `<span class="tag warn">full ~${fmtEta(fc.etaMs)}</span>` : ''}</span>
           <span class="dh-right num"><b>${f.usedPct.toFixed(0)}%</b> · ${fmtBytes(f.availBytes)} free of ${fmtBytes(f.totalBytes)}</span>
         </div>
-        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.disk, 'md')}
+        ${barHtml(f.usedPct, levelColor(f.usedPct, 80, 92) || C.meter, 'md')}
       </div>`;
     }).join('') || '<div class="empty">No disks found</div>';
 
@@ -832,14 +835,14 @@ function renderStorage(storage, docker, force = false) {
     const cats = ['all', ...new Set(allDirs.map((d) => d.category).filter(Boolean))];
     const filterEl = $('dir-filter');
     if (filterEl) {
-      filterEl.innerHTML = cats.map((c) => `<button type="button" class="pill ${dirCategory === c ? 'active' : ''}" data-dcat="${esc(c)}">${c === 'all' ? 'All' : esc(c)}</button>`).join('');
+      setHtml(filterEl, cats.map((c) => `<button type="button" class="pill" aria-pressed="${dirCategory === c}" data-dcat="${esc(c)}" data-k="dcat-${esc(c)}">${c === 'all' ? 'All' : esc(c)}</button>`).join(''));
     }
     const dirs = (dirCategory === 'all' ? allDirs : allDirs.filter((d) => d.category === dirCategory)).slice(0, 14);
     const max = Math.max(1, ...dirs.map((d) => d.bytes));
     $('dirs').innerHTML = dirs.length
       ? dirs.map((d) => `<div class="dir">
           <div class="dh"><span>${esc(d.label.replace(/\s*\(.*\)$/, ''))}</span><span class="num muted">${fmtBytes(d.bytes)}</span></div>
-          ${barHtml((d.bytes / max) * 100, d.category === 'cache' ? C.warn : C.gpu)}
+          ${barHtml((d.bytes / max) * 100, C.meter)}
         </div>`).join('')
       : '<div class="empty">Calculating sizes…</div>';
   }
@@ -860,7 +863,7 @@ function renderStorage(storage, docker, force = false) {
       return `<div class="dk">
         <div class="k">${esc(names[r.type] || r.type)}</div>
         <div class="v num">${esc(r.size)}</div>
-        <div class="s ${bigReclaim ? 'reclaim' : ''}">${r.totalCount} · ${esc(rec)} reclaim</div>
+        <div class="s ${bigReclaim ? 'reclaim' : ''}">${r.totalCount} · ${esc(rec)} reclaimable</div>
       </div>`;
     }).join('');
 
@@ -910,7 +913,7 @@ function attentionItems(s) {
   const sick = s.t3.agents.filter((a) => a.health?.issues?.length);
   if (sick.length) add('warn', 'agents', `${sick.length} runaway agent${sick.length > 1 ? 's' : ''}`, 'agents');
 
-  if (s.docker?.problems?.length) add('bad', 'storage', `${s.docker.problems.length} unhealthy container`, 'docker-containers');
+  if (s.docker?.problems?.length) add('bad', 'storage', `${s.docker.problems.length} unhealthy container${s.docker.problems.length > 1 ? 's' : ''}`, 'docker-containers');
 
   for (const f of s.storage.filesystems.filter((x) => x.filesystem.startsWith('/dev/') && x.usedPct >= 85)) {
     add(f.usedPct >= 95 ? 'bad' : 'warn', 'storage', `${f.mount} ${f.usedPct.toFixed(0)}% full`, 'fs-list');
@@ -934,13 +937,30 @@ function scopedAttention(s, scope) {
 function renderNavAndAttention(s) {
   const scope = getScope();
   const items = scopedAttention(s, scope);
-  const attKey = `${scope}|${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
+  const attKey = `${scope}|${getActiveTab()}|${Math.floor(Date.now() / 30_000)}|${JSON.stringify(items)}`;
   if (attKey !== lastAttentionKey) {
     lastAttentionKey = attKey;
     const href = (i) => `#${i.tab}${i.scope && i.scope !== 'all' && isMulti() ? `/${encodeURIComponent(i.scope)}` : ''}`;
-    $('attention').innerHTML = items.length
-      ? items.map((i) => `<a class="att ${i.sev}" href="${esc(href(i))}" data-goto="${i.tab}"${i.scope ? ` data-goto-scope="${esc(i.scope)}"` : ''}${i.highlight ? ` data-highlight="${esc(i.highlight)}"` : ''}><i></i>${esc(i.text)}</a>`).join('')
-      : `<span class="att ok"><i></i>${scope === 'all' && isMulti() ? 'All PCs healthy' : 'Healthy'}</span>`;
+    // The bar names the worst issue; the bell opens the full list.
+    const top = items[0];
+    setHtml($('attention'), top
+      ? `<a class="att ${top.sev}" href="${esc(href(top))}" data-k="att-top" data-goto="${top.tab}"${top.scope ? ` data-goto-scope="${esc(top.scope)}"` : ''}${top.highlight ? ` data-highlight="${esc(top.highlight)}"` : ''}><i></i><span>${esc(top.text)}</span></a>${items.length > 1 ? `<button type="button" class="att-more" data-open-issues data-k="att-more">${items.length - 1} more</button>` : ''}`
+      : '<span class="att ok"><i></i><span>No issues</span></span>');
+    const bell = $('issues-badge');
+    if (bell) {
+      bell.textContent = String(items.length);
+      bell.className = `badge ${top?.sev || ''}${top ? '' : ' hidden'}`;
+      $('btn-alerts')?.setAttribute('aria-label', top ? `Alerts, ${items.length} current issue${items.length > 1 ? 's' : ''}` : 'Alerts, no current issues');
+    }
+    const listed = attentionList(items.map((i) => ({ scope: 'local', ...i })));
+    setHtml($('issues-list'), listed);
+    if (!isMulti() || scope === 'local') setHtml($('hub-attention'), items.length ? `<div class="fv-head"><h2>Needs attention</h2></div>${listed}` : '');
+    const subs = {};
+    for (const i of items) {
+      const home = i.tab === getActiveTab() && i.highlight ? document.getElementById(i.highlight)?.closest('[data-in]')?.dataset.in : null;
+      if (home && subs[home] !== 'bad') subs[home] = i.sev;
+    }
+    setSubSeverity(subs);
 
     const worst = {};
     for (const i of items) if (worst[i.tab] !== 'bad') worst[i.tab] = i.sev;
@@ -970,13 +990,13 @@ function renderNavAndAttention(s) {
   const capped = tracked.filter((a) => a.limitReached).length;
   const errs = tracked.filter(isLimitErr).length;
   const ready = tracked.filter((a) => !a.limitReached && !isLimitErr(a) && accountHeadroom(a) > 10).length;
-  const aiMeta = capped ? { t: `${capped} cap`, c: 'bad' } : errs ? { t: `${errs} err`, c: 'warn' } : tracked.length ? { t: `${ready}/${tracked.length}`, c: '' } : { t: '', c: '' };
+  const aiMeta = capped ? { t: `${capped} at limit`, c: 'bad' } : errs ? { t: `${errs} err`, c: 'warn' } : tracked.length ? { t: `${ready} ready`, c: '' } : { t: '', c: '' };
 
-  const agMeta = !s.t3.service.active ? { t: 'off', c: 'bad' } : { t: String(s.t3.agents.length), c: s.t3.agents.length ? 'ok' : '' };
+  const agMeta = !s.t3.service.active ? { t: 'off', c: 'bad' } : { t: String(s.t3.agents.length), c: '' };
 
   const r = s.runners;
   const down = (r?.runners || []).filter((x) => !x.service.active).length;
-  const mMeta = down ? { t: `${down} down`, c: 'bad' } : r?.summary?.total ? { t: `${r.summary.busy}/${r.summary.total}`, c: r.summary.busy ? 'ok' : '' } : { t: '', c: '' };
+  const mMeta = down ? { t: `${down} down`, c: 'bad' } : r?.summary?.busy ? { t: `${r.summary.busy} busy`, c: '' } : { t: '', c: '' };
 
   const root = s.storage?.filesystems?.find((f) => f.mount === '/');
   const stMeta = root ? { t: `${root.usedPct.toFixed(0)}%`, c: root.usedPct >= 95 ? 'bad' : root.usedPct >= 85 ? 'warn' : '' } : { t: '', c: '' };
@@ -1041,7 +1061,7 @@ function inspectAgent(idx) {
     </div>
     <div class="cust-section"><h3>Workspace</h3><div class="code-box">${esc(a.workspace || '—')}</div></div>
     ${issues.length ? `<div class="banner bad">${issues.map((i) => esc(i.detail)).join('<br>')}</div>` : ''}
-    ${canStop ? `<div class="btns"><button type="button" class="btn danger sm" id="insp-stop-agent">Stop process</button></div>` : ''}
+    ${canStop ? `<div class="btns"><button type="button" class="btn danger" id="insp-stop-agent">Stop process</button></div>` : ''}
   `);
   $('insp-stop-agent')?.addEventListener('click', async () => {
     if (await stopProcess(a.pid, a.provider)) $('inspector-sheet')?.close();
@@ -1065,7 +1085,7 @@ function inspectRunner(name) {
     ${r.currentJob ? `<div class="cust-section"><h3>Current job</h3><div class="code-box">${esc(r.currentJob)}</div></div>` : ''}
     ${r.lastJob ? `<div class="cust-section"><h3>Last job</h3><div class="code-box">${esc(r.lastJob.name)} (${esc(r.lastJob.result || '?')} · ${ago(r.lastJob.finishedAt)})</div></div>` : ''}
     ${r.lastJournalError ? `<div class="cust-section"><h3>Last error</h3><div class="banner bad">${esc(r.lastJournalError)}</div></div>` : ''}
-    ${canAct ? '<div class="btns"><button type="button" class="btn danger sm" id="insp-restart-runner">Restart runner</button></div>' : ''}
+    ${canAct ? '<div class="btns"><button type="button" class="btn danger" id="insp-restart-runner">Restart runner</button></div>' : ''}
   `);
   $('insp-restart-runner')?.addEventListener('click', async () => {
     if (await restartRunner(r.service.unit, r.name)) $('inspector-sheet')?.close();
@@ -1092,8 +1112,8 @@ export function inspectAccount(id) {
     </div>
     ${a.note ? `<div class="banner warn">${esc(a.note)}</div>` : ''}
     <div class="btns">
-      <button type="button" class="btn ghost sm" id="insp-pin-acct">${pinned ? '★ Unpin from Overview' : '☆ Pin to Overview'}</button>
-      <button type="button" class="btn ghost sm" id="insp-hide-acct">${hidden ? 'Show on Overview' : 'Hide from Overview'}</button>
+      <button type="button" class="btn ghost" id="insp-pin-acct">${icon('star', pinned ? 'fill' : '')}${pinned ? 'Unpin from Overview' : 'Pin to Overview'}</button>
+      <button type="button" class="btn ghost" id="insp-hide-acct">${hidden ? 'Show on Overview' : 'Hide from Overview'}</button>
     </div>
   `);
   $('insp-pin-acct')?.addEventListener('click', () => { togglePinAccount(id); inspectAccount(id); });
@@ -1134,14 +1154,6 @@ function renderNow() {
 
 /* ---------- Fleet Scope Views & Feature Slots ---------- */
 
-/** Replaces markup only when it changed and keeps keyboard focus on the same control. */
-function setHtmlKeepFocus(el, html) {
-  if (!el || el.innerHTML === html) return;
-  const key = el.contains(document.activeElement) ? document.activeElement.dataset?.k : null;
-  el.innerHTML = html;
-  if (key) el.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus();
-}
-
 let lastScopeHtml = '';
 function renderScopeSection(s) {
   const view = getActiveTab();
@@ -1154,11 +1166,15 @@ function renderScopeSection(s) {
   const key = `${view}|${html}`;
   if (key === lastScopeHtml && el.innerHTML) return;
   lastScopeHtml = key;
-  setHtmlKeepFocus(el, html);
+  setHtml(el, html);
 }
 
 // Optional feature modules (#54–#60): /fleet-NAME.js exporting render(root, ctx). Absent
 // modules are skipped; a failing module only blanks its own root.
+// Modules with one section per view name it here; history and agents tag their own parts.
+const SLOT_SECTION = {
+  'analytics:ai': 'analytics', 'health:machine': 'services', 'health:storage': 'repos', 'management:machine': 'maintenance',
+};
 const FLEET_FEATURES = ['history', 'agents', 'analytics', 'health', 'management'];
 const fleetModules = new Map();
 const slotRoots = new Map();
@@ -1173,6 +1189,7 @@ function slotRoot(name, view) {
   root.className = 'fleet-slot';
   root.dataset.slot = name;
   root.dataset.view = view;
+  if (SLOT_SECTION[key]) root.dataset.in = SLOT_SECTION[key];
   // Keep the declared feature order regardless of load order.
   const after = FLEET_FEATURES.slice(FLEET_FEATURES.indexOf(name) + 1)
     .map((n) => slotRoots.get(`${n}:${view}`)).find(Boolean);
@@ -1375,6 +1392,22 @@ $('btn-top-live')?.addEventListener('click', togglePause);
 $('btn-host-info')?.addEventListener('click', inspectHost);
 $('btn-mobile-host')?.addEventListener('click', inspectHost);
 $('btn-inspector-close')?.addEventListener('click', () => $('inspector-sheet')?.close());
+for (const id of ['scope-sheet', 'more-sheet']) {
+  const sheet = $(id);
+  // Capture: the menu closes before the chosen item opens its own dialog.
+  sheet?.addEventListener('click', (e) => {
+    if (e.target === sheet || e.target.closest('[data-close-sheet]') || (id === 'more-sheet' && e.target.closest('button'))) sheet.close();
+  }, true);
+}
+$('btn-more')?.addEventListener('click', () => $('more-sheet')?.showModal());
+
+// Rows that open something behave like buttons from the keyboard.
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches?.('[role="button"][data-k]')) return;
+  e.preventDefault();
+  e.target.click();
+});
+
 $('inspector-sheet')?.addEventListener('click', (e) => { if (e.target === $('inspector-sheet')) $('inspector-sheet').close(); });
 
 $('btn-refresh-limits')?.addEventListener('click', refreshLimitsAction);
@@ -1435,7 +1468,7 @@ $('ov-limits-filter')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-f]');
   if (!b) return;
   ovLimitsFilter = b.dataset.f;
-  for (const el of document.querySelectorAll('#ov-limits-filter button')) el.classList.toggle('active', el === b);
+  for (const el of document.querySelectorAll('#ov-limits-filter button')) press(el, el === b);
   if (snap?.limits) renderLimits(snap.limits, true);
 });
 
@@ -1460,15 +1493,15 @@ $('runners-filter')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-f]');
   if (!b) return;
   runnersFilter = b.dataset.f;
-  for (const el of document.querySelectorAll('#runners-filter button')) el.classList.toggle('active', el === b);
+  for (const el of document.querySelectorAll('#runners-filter button')) press(el, el === b);
   if (snap?.runners) renderRunners(snap.runners, true);
 });
 
 for (const [id, mode] of [['tab-cpu', 'cpu'], ['tab-mem', 'mem']]) {
   $(id)?.addEventListener('click', () => {
     procMode = mode;
-    $('tab-cpu')?.classList.toggle('active', mode === 'cpu');
-    $('tab-mem')?.classList.toggle('active', mode === 'mem');
+    press($('tab-cpu'), mode === 'cpu');
+    press($('tab-mem'), mode === 'mem');
     renderProcs(true);
   });
 }

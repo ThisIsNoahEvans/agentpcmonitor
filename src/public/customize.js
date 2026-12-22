@@ -2,22 +2,22 @@
 // + Command Palette (Cmd/Ctrl+K, /) + global keyboard shortcuts.
 import { openAlerts } from './alerts.js';
 import { getSnapshot, inspectAccount, inspectHost, isPaused, refreshLimitsAction, rescanStorageAction, runCleanupAction, togglePause } from './app.js';
-import { esc } from './fmt.js';
+import { esc, icon } from './fmt.js';
 import { openHistory } from './history.js';
 import {
   getPrefs, moveWidget, OVERVIEW_WIDGETS, reorderWidget, resetPrefs, setPref,
   subscribePrefs, toggleHideAccount, toggleWidget,
 } from './prefs.js';
-import { getActiveTab, selectTab, TABS } from './tabs.js';
+import { getActiveTab, isMulti, selectTab, SUBS, TABS } from './tabs.js';
 import { getWorktreesData } from './worktrees.js';
 
 const $ = (id) => document.getElementById(id);
 
 const THEMES = [
-  { id: 'obsidian', label: 'Obsidian', bg: 'linear-gradient(135deg,#090b0f 55%,#171b25 55%)' },
-  { id: 'slate', label: 'Slate', bg: 'linear-gradient(135deg,#0b101b 55%,#1e293b 55%)' },
-  { id: 'light', label: 'Light', bg: 'linear-gradient(135deg,#f4f6fa 55%,#cbd5e1 55%)' },
-  { id: 'system', label: 'System', bg: 'linear-gradient(135deg,#090b0f 50%,#f4f6fa 50%)' },
+  { id: 'obsidian', label: 'Obsidian', bg: 'linear-gradient(90deg,#111213 50%,#242629 50%)' },
+  { id: 'slate', label: 'Slate', bg: 'linear-gradient(90deg,#0d131c 50%,#1f2938 50%)' },
+  { id: 'light', label: 'Light', bg: 'linear-gradient(90deg,#f3f4f4 50%,#ffffff 50%)' },
+  { id: 'system', label: 'System', bg: 'linear-gradient(90deg,#111213 50%,#f3f4f4 50%)' },
 ];
 
 const WIDGET_LABELS = Object.fromEntries(OVERVIEW_WIDGETS.map((w) => [w.id, w.label]));
@@ -31,18 +31,18 @@ function renderCustomize() {
   const p = getPrefs();
 
   const themeCards = THEMES.map((t) => `
-    <button type="button" class="theme-card ${p.theme === t.id ? 'active' : ''}" data-set-theme="${t.id}">
+    <button type="button" aria-pressed="${p.theme === t.id}" class="theme-card ${p.theme === t.id ? 'active' : ''}" data-set-theme="${t.id}">
       <span class="theme-swatch" style="background:${t.bg}"></span>
       <span>${t.label}</span>
     </button>`).join('');
 
   const widgetItems = p.widgets.map((w, i) => `
     <div class="w-item" draggable="true" data-wid="${esc(w.id)}">
-      <span class="w-drag" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+      <span class="w-drag" title="Drag to reorder" aria-hidden="true">${icon('grip')}</span>
       <label for="wtog-${esc(w.id)}">${esc(WIDGET_LABELS[w.id] || w.id)}</label>
       <div class="w-move">
-        <button type="button" class="btn ghost xs" data-wmove="${esc(w.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-        <button type="button" class="btn ghost xs" data-wmove="${esc(w.id)}" data-dir="1" ${i === p.widgets.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+        <button type="button" class="icon-btn" data-wmove="${esc(w.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(WIDGET_LABELS[w.id] || w.id)} up">${icon('up')}</button>
+        <button type="button" class="icon-btn" data-wmove="${esc(w.id)}" data-dir="1" ${i === p.widgets.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(WIDGET_LABELS[w.id] || w.id)} down">${icon('down')}</button>
       </div>
       <input type="checkbox" id="wtog-${esc(w.id)}" class="switch" data-wtog="${esc(w.id)}" ${w.visible ? 'checked' : ''}>
     </div>`).join('');
@@ -52,7 +52,7 @@ function renderCustomize() {
         <h3>Hidden from Overview</h3>
         <div class="pill-bar">${p.hiddenAccounts.map((id) => {
           const acct = getSnapshot()?.limits?.accounts?.find((a) => a.id === id);
-          return `<button type="button" class="pill" data-unhide-acct="${esc(id)}">${esc(acct?.label || id)} ✕</button>`;
+          return `<button type="button" class="pill" data-unhide-acct="${esc(id)}">Show ${esc(acct?.label || id)}</button>`;
         }).join('')}</div>
       </div>`
     : '';
@@ -64,27 +64,27 @@ function renderCustomize() {
     </div>
 
     <div class="cust-section">
-      <h3>Layout &amp; units</h3>
+      <h3>Layout and units</h3>
       <div class="setting-block">
         <div class="setting-row">
           <span class="small">Density</span>
-          <div class="seg sm">
-            <button type="button" data-pref="density" data-val="comfortable" class="${p.density === 'comfortable' ? 'active' : ''}">Comfortable</button>
-            <button type="button" data-pref="density" data-val="compact" class="${p.density === 'compact' ? 'active' : ''}">Compact</button>
+          <div class="seg">
+            <button type="button" data-pref="density" data-val="comfortable" aria-pressed="${p.density === 'comfortable'}" class="${p.density === 'comfortable' ? 'active' : ''}">Comfortable</button>
+            <button type="button" data-pref="density" data-val="compact" aria-pressed="${p.density === 'compact'}" class="${p.density === 'compact' ? 'active' : ''}">Compact</button>
           </div>
         </div>
         <div class="setting-row">
-          <span class="small">AI capacity display</span>
-          <div class="seg sm">
-            <button type="button" data-pref="limitsMode" data-val="left" class="${p.limitsMode === 'left' ? 'active' : ''}">Left %</button>
-            <button type="button" data-pref="limitsMode" data-val="used" class="${p.limitsMode === 'used' ? 'active' : ''}">Used %</button>
+          <span class="small">AI allowance shown as</span>
+          <div class="seg">
+            <button type="button" data-pref="limitsMode" data-val="left" aria-pressed="${p.limitsMode === 'left'}" class="${p.limitsMode === 'left' ? 'active' : ''}">Left</button>
+            <button type="button" data-pref="limitsMode" data-val="used" aria-pressed="${p.limitsMode === 'used'}" class="${p.limitsMode === 'used' ? 'active' : ''}">Used</button>
           </div>
         </div>
         <div class="setting-row">
           <span class="small">Temperature</span>
-          <div class="seg sm">
-            <button type="button" data-pref="tempUnit" data-val="C" class="${p.tempUnit === 'C' ? 'active' : ''}">°C</button>
-            <button type="button" data-pref="tempUnit" data-val="F" class="${p.tempUnit === 'F' ? 'active' : ''}">°F</button>
+          <div class="seg">
+            <button type="button" data-pref="tempUnit" data-val="C" aria-pressed="${p.tempUnit === 'C'}" class="${p.tempUnit === 'C' ? 'active' : ''}">°C</button>
+            <button type="button" data-pref="tempUnit" data-val="F" aria-pressed="${p.tempUnit === 'F'}" class="${p.tempUnit === 'F' ? 'active' : ''}">°F</button>
           </div>
         </div>
       </div>
@@ -94,7 +94,7 @@ function renderCustomize() {
       <h3>Metrics</h3>
       <div class="setting-block">
         <label class="setting-row">
-          <span class="small">CPU per-core strip</span>
+          <span class="small">Show each CPU core</span>
           <input type="checkbox" class="switch" data-bool="showCores" ${p.showCores ? 'checked' : ''}>
         </label>
         <label class="setting-row">
@@ -191,27 +191,38 @@ function buildCommands() {
   // Views
   if (TABS.includes('pcs')) add('All PCs', 'View · 6', () => selectTab('pcs'), 'compare computers');
   add('Overview', 'View · 1', () => selectTab('overview'), 'home dashboard');
-  add('AI Accounts & Usage', 'View · 2', () => selectTab('ai'), 'limits tokens projects');
-  add('Agents & Timeline', 'View · 3', () => selectTab('agents'), 't3code threads runs');
-  add('Machine, Runners & Worktrees', 'View · 4', () => selectTab('machine'), 'processes sensors cpu');
-  add('Storage & Docker', 'View · 5', () => selectTab('storage'), 'disks smart cleanup');
+  add('AI accounts and usage', 'View · 2', () => selectTab('ai'), 'limits tokens projects');
+  add('Agents', 'View · 3', () => selectTab('agents'), 't3code threads runs');
+  add('Machine', 'View · 4', () => selectTab('machine'), 'processes sensors cpu');
+  add('Storage', 'View · 5', () => selectTab('storage'), 'disks smart cleanup');
+
+  // Sections inside views
+  for (const view of TABS) {
+    const name = view === 'ai' ? 'AI' : view[0].toUpperCase() + view.slice(1);
+    for (const s of (SUBS[view] || []).slice(1)) {
+      // Sections that exist in one scope only switch to it.
+      if (s.on?.[0] === 'all' && !isMulti()) continue;
+      add(s.label, `Section · ${name}`, () => selectTab(view, { sub: s.id, scope: s.on ? s.on[0] : null, push: true }), s.id);
+    }
+  }
 
   // History
-  add('CPU History', 'Chart', () => openHistory('m-cpu'), 'temp usage');
-  add('Memory & Swap History', 'Chart', () => openHistory('m-mem'), 'ram');
-  add('GPU History', 'Chart', () => openHistory('m-gpu'), 'vram temp');
-  add('Disk & Network I/O History', 'Chart', () => openHistory('m-disk'), 'rx tx read write');
+  add('CPU history', 'Chart', () => openHistory('m-cpu'), 'temp usage');
+  add('Memory and swap history', 'Chart', () => openHistory('m-mem'), 'ram');
+  add('GPU history', 'Chart', () => openHistory('m-gpu'), 'vram temp');
+  add('Disk and network history', 'Chart', () => openHistory('m-disk'), 'rx tx read write');
 
   // Actions & Settings
-  add(isPaused() ? 'Resume Live Updates' : 'Pause Live Updates', 'Action · P', () => togglePause(), 'stream freeze');
-  add('Open Alerts', 'Action · A', () => openAlerts('activity'), 'notifications push');
-  add('Alert Settings & Thresholds', 'Action', () => openAlerts('settings'), 'quiet snooze');
-  add('Customize Dashboard', 'Action · ,', () => openCustomize(), 'theme density layout widgets');
-  add('Host & Hardware Info', 'Info', () => inspectHost(), 'ip kernel uptime');
-  add('Refresh AI Limits', 'Action', () => refreshLimitsAction(), 'limits poll');
-  add('Rescan Storage Directories', 'Action', () => rescanStorageAction(), 'du sizes');
-  add('Preview Storage Hygiene', 'Action', () => runCleanupAction(true), 'cleanup dry run');
-  add(`Switch to ${getPrefs().density === 'compact' ? 'Comfortable' : 'Compact'} Density`, 'Theme', () =>
+  add(isPaused() ? 'Resume live updates' : 'Pause live updates', 'Action · P', () => togglePause(), 'stream freeze');
+  add('Current issues', 'Action · A', () => openAlerts('now'), 'alerts attention');
+  add('Alert history', 'Action', () => openAlerts('activity'), 'notifications push');
+  add('Alert settings and thresholds', 'Action', () => openAlerts('settings'), 'quiet snooze');
+  add('Customize', 'Action · ,', () => openCustomize(), 'theme density layout widgets');
+  add('Hub system details', 'Info', () => inspectHost(), 'ip kernel uptime');
+  add('Refresh AI limits', 'Action', () => refreshLimitsAction(), 'limits poll');
+  add('Rescan storage', 'Action', () => rescanStorageAction(), 'du sizes');
+  add('Preview storage cleanup', 'Action', () => runCleanupAction(true), 'cleanup dry run');
+  add(`Switch to ${getPrefs().density === 'compact' ? 'comfortable' : 'compact'} density`, 'Theme', () =>
     setPref('density', getPrefs().density === 'compact' ? 'comfortable' : 'compact'), 'compact');
   for (const t of THEMES) {
     add(`Theme: ${t.label}`, 'Theme', () => setPref('theme', t.id), 'dark light appearance');
@@ -309,7 +320,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key.toLowerCase() === 'p') {
     togglePause();
   } else if (e.key.toLowerCase() === 'a') {
-    openAlerts('activity');
+    openAlerts('now');
   } else if (e.key === ',') {
     e.preventDefault();
     openCustomize();

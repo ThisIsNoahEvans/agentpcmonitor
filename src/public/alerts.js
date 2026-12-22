@@ -1,5 +1,5 @@
 // Tabbed Alerts drawer (Activity | Settings), Web Push subscriptions, snooze, quiet hours, thresholds.
-import { esc, fmtDateTime } from './fmt.js';
+import { esc, press, fmtDateTime } from './fmt.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,7 +15,6 @@ let chosen = null;
 let prefs = null;
 let thresholds = [];
 let overrides = {};
-let activePane = 'activity';
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 let registration = null;
 let subscription = null;
@@ -43,12 +42,11 @@ function message(text, bad = false) {
 }
 
 function setPane(name) {
-  activePane = name;
   for (const b of document.querySelectorAll('#alerts-tabs button[data-atab]')) {
-    b.classList.toggle('active', b.dataset.atab === name);
+    press(b, b.dataset.atab === name);
   }
-  $('alerts-pane-activity')?.classList.toggle('hidden', name !== 'activity');
-  $('alerts-pane-settings')?.classList.toggle('hidden', name !== 'settings');
+  for (const pane of ['now', 'activity', 'settings']) $(`alerts-pane-${pane}`)?.classList.toggle('hidden', name !== pane);
+  if (name === 'activity') { markSeen(); renderHistory(); }
 }
 
 const filters = { q: '', cat: '', span: 0 };
@@ -65,13 +63,10 @@ function visibleAlerts() {
 
 function updateBadges(unread) {
   const txt = unread > 99 ? '99+' : String(unread);
-  const hide = !unread || sheet?.open;
-  for (const id of ['alerts-badge', 'alerts-badge-sm']) {
-    const el = $(id);
-    if (!el) continue;
-    el.textContent = txt;
-    el.classList.toggle('hidden', hide);
-  }
+  const el = $('alerts-badge');
+  if (!el) return;
+  el.textContent = txt;
+  el.classList.toggle('hidden', !unread);
 }
 
 function renderHistory(force = false) {
@@ -117,7 +112,7 @@ function renderControls() {
   const names = Object.fromEntries([['all', 'All'], ...categories.map((c) => [c.id, c.label])]);
   const active = Object.entries(prefs.snoozes || {}).filter(([, until]) => until > Date.now());
   $('snooze-active').innerHTML = active.length
-    ? active.map(([id, until]) => `<div class="setting-row"><span class="muted">${esc(names[id] || id)} until ${esc(fmtDateTime(until))}</span><button type="button" class="btn ghost xs" data-unsnooze="${esc(id)}">Clear</button></div>`).join('')
+    ? active.map(([id, until]) => `<div class="setting-row"><span class="muted">${esc(names[id] || id)} until ${esc(fmtDateTime(until))}</span><button type="button" class="btn" data-unsnooze="${esc(id)}">Clear</button></div>`).join('')
     : '';
 }
 
@@ -127,9 +122,9 @@ function renderThresholds() {
   form.innerHTML = thresholds.map((t) => {
     const v = overrides[t.id] || t;
     return `<div class="field"><span>${esc(t.label)}</span><span class="pair">
-      <input class="input sm num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="high" value="${v.high}" title="Alert at" aria-label="${esc(t.label)} alert at">
+      <input class="input num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="high" value="${v.high}" title="Alert at" aria-label="${esc(t.label)} alert at">
       <span class="faint">/</span>
-      <input class="input sm num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="low" value="${v.low}" title="Clear below" aria-label="${esc(t.label)} clear below">
+      <input class="input num" type="number" step="any" inputmode="decimal" data-thr="${esc(t.id)}" data-k="low" value="${v.low}" title="Clear below" aria-label="${esc(t.label)} clear below">
       <span class="muted small">${esc(t.unit)}</span></span></div>`;
   }).join('');
 }
@@ -198,18 +193,19 @@ async function refresh() {
     ({ alerts, categories } = data);
     thresholds = data.thresholds || thresholds;
     overrides = data.overrides || {};
-    if (sheet?.open) markSeen();
+    if (readingHistory()) markSeen();
     renderFilters();
     if (!sheet?.open || !$('thresholds-box')?.open) renderThresholds();
     renderHistory();
   } catch {}
 }
 
-export function openAlerts(pane = null) {
+const readingHistory = () => Boolean(sheet?.open) && !$('alerts-pane-activity')?.classList.contains('hidden');
+
+export function openAlerts(pane = 'now') {
   if (!sheet) return;
-  if (pane) setPane(pane);
+  setPane(pane);
   if (!sheet.open) sheet.showModal();
-  markSeen();
   message('');
   renderHistory();
   renderPush();
@@ -250,7 +246,7 @@ sheet?.addEventListener('click', (e) => {
 });
 
 $('btn-alerts')?.addEventListener('click', () => openAlerts());
-$('btn-top-alerts')?.addEventListener('click', () => openAlerts());
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-open-issues]')) openAlerts('now'); });
 $('btn-alerts-close')?.addEventListener('click', () => sheet?.close());
 $('btn-push-enable')?.addEventListener('click', enable);
 
@@ -360,7 +356,7 @@ init();
 window.addEventListener('apm:alerts', (e) => {
   if (!e.detail?.alerts) return;
   ({ alerts, categories } = e.detail);
-  if (sheet?.open) markSeen();
+  if (readingHistory()) markSeen();
   renderHistory();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

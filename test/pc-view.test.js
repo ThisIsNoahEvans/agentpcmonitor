@@ -139,3 +139,11 @@ test('SSE deltas keep PC extensions by id and merge fleet feature keys', () => {
   assert.deepEqual(init.fleet, { history: { a: 1 }, health: { b: 2 } });
   assert.equal(applyFleetDelta(init, {}).pcs, init.pcs, 'no-op ticks keep identity');
 });
+
+test('structured memory pressure and thermal readings are spelled out', () => {
+  const pc = (extra) => ({ id: 'p', status: 'online', hostname: 'p', seen: 1, ...extra });
+  const html = (p) => renderScopeView('machine', 'p', [p, { id: 'q', status: 'online' }], { now: 2 });
+  assert.match(html(pc({ memory: { total: 10, used: 1, pressure: { someAvg10Pct: 3.4, fullAvg10Pct: 1 } } })), /3% stalled/);
+  assert.match(html(pc({ memory: { total: 10, used: 1, pressure: { freePct: 4 } }, thermal: { speedLimitPct: 80 } })), /class="bad">4% free[\s\S]*CPU limited to 80%/);
+  assert.doesNotMatch(html(pc({ memory: { total: 10, used: 1, pressure: {} }, thermal: {} })), /object Object|Reported</);
+});
