@@ -60,7 +60,7 @@ function chooser(pcs, machines) {
   const rows = pcs.map((pc) => {
     const a = machines[pc.id];
     const note = a ? (a.available ? 'Available' : a.wake ? 'Can be woken' : a.reason) : 'Unavailable';
-    return `<li><button type="button" class="fm-btn" data-fm="select" data-id="${esc(pc.id)}">${esc(pc.hostname || pc.id)}</button><small>${esc(note)}</small></li>`;
+    return `<li><button type="button" class="btn" data-fm="select" data-id="${esc(pc.id)}">${esc(pc.hostname || pc.id)}</button><small>${esc(note)}</small></li>`;
   }).join('');
   return `<p class="fm-muted">Maintenance runs on one machine at a time. Pick a machine to see what it allows.</p><ul class="fm-choose">${rows}</ul>`;
 }
@@ -72,9 +72,9 @@ function opRow(kind, op, busy) {
   const targets = Array.isArray(op.targets) ? op.targets : [null];
   const buttons = targets.map((t, i) => {
     const label = t === null ? (kind === 'monitor-update' ? `Check ${esc(op.ref || 'updates')}` : 'Preview') : esc(targetLabel(kind, t));
-    return `<button type="button" class="fm-btn" data-fm="preview" data-kind="${kind}" data-i="${i}" ${busy ? 'disabled' : ''}>${label}</button>`;
+    return `<button type="button" class="btn" data-fm="preview" data-kind="${kind}" data-i="${i}" ${busy ? 'disabled' : ''}>${label}</button>`;
   }).join('');
-  const empty = kind === 'process-stop' && !targets.length ? `<small>No runaway processes right now (≥${esc(op.thresholds?.cpu)}% CPU or ≥${esc(op.thresholds?.rssMb)} MB)</small>` : '';
+  const empty = kind === 'process-stop' && !targets.length ? `<small>No runaway processes right now (over ${esc(op.thresholds?.cpu)}% CPU or ${esc(op.thresholds?.rssMb)} MB)</small>` : '';
   return `<li class="fm-op"><span>${LABELS[kind]}</span><div class="fm-targets">${buttons}${empty}</div></li>`;
 }
 
@@ -84,10 +84,10 @@ function previewPanel(pv, hostname, busy) {
     <h4>${esc(LABELS[pv.kind])} on ${esc(hostname)}</h4>
     <div class="fm-plan">${planSummary(pv.kind, pv.plan)}</div>
     <label>Type <b>${esc(pv.confirmPhrase)}</b> to confirm <small>(valid until ${esc(until)})</small>
-      <input class="fm-input" data-fm="confirm-text" autocomplete="off" spellcheck="false" value="${esc(pv.typed || '')}"></label>
+      <input class="input fm-input" data-fm="confirm-text" autocomplete="off" spellcheck="false" value="${esc(pv.typed || '')}"></label>
     <div class="fm-row">
-      <button type="button" class="fm-btn danger" data-fm="confirm" ${busy || (pv.typed || '').trim() !== pv.confirmPhrase ? 'disabled' : ''}>Run on ${esc(hostname)}</button>
-      <button type="button" class="fm-btn ghost" data-fm="cancel">Cancel</button>
+      <button type="button" class="btn danger" data-fm="confirm" ${busy || (pv.typed || '').trim() !== pv.confirmPhrase ? 'disabled' : ''}>Run on ${esc(hostname)}</button>
+      <button type="button" class="btn" data-fm="cancel">Cancel</button>
     </div></div>`;
 }
 
@@ -101,7 +101,7 @@ function auditList(entries) {
 /** Whole section markup for the current model. Pure; exported for tests. */
 export function view({ snapshot, pcs = [], scope, state = {} }) {
   const machines = snapshot?.fleet?.management?.machines || {};
-  const head = '<h3 class="fm-title">Maintenance</h3>';
+  const head = '<div class="card-head"><h2>Maintenance</h2></div>';
   if (!snapshot?.fleet?.management) return `${head}<p class="fm-muted">Maintenance is unavailable: the host has not loaded the management module.</p>`;
   if (scope === 'all' || !scope) return head + chooser(pcs, machines);
   const pc = pcs.find((p) => p.id === scope);
@@ -116,7 +116,7 @@ export function view({ snapshot, pcs = [], scope, state = {} }) {
   } else {
     body += `<p class="fm-muted">Unavailable on ${esc(pc.hostname)}: ${esc(a.reason)}.</p>`;
   }
-  if (a.wake && !state.preview) body += `<button type="button" class="fm-btn" data-fm="preview" data-kind="wake" ${busy ? 'disabled' : ''}>Wake ${esc(pc.hostname)}</button>`;
+  if (a.wake && !state.preview) body += `<button type="button" class="btn" data-fm="preview" data-kind="wake" ${busy ? 'disabled' : ''}>Wake ${esc(pc.hostname)}</button>`;
   if (state.message) body += `<p class="fm-msg ${state.message.bad ? 'bad' : 'ok'}" role="status">${esc(state.message.text)}</p>`;
   body += `<details class="fm-log" ${state.auditOpen ? 'open' : ''}><summary data-fm="audit">Audit log</summary>${state.audit ? auditList(state.audit) : state.auditError ? `<p class="fm-muted">${esc(state.auditError)}</p>` : '<p class="fm-muted">Loading…</p>'}</details>`;
   return head + body;
@@ -139,41 +139,6 @@ async function post(body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
-}
-
-function injectStyles() {
-  if (document.getElementById('fleet-management-style')) return;
-  const s = document.createElement('style');
-  s.id = 'fleet-management-style';
-  s.textContent = `
-.fm-root{display:grid;gap:10px;padding:14px;border:1px solid var(--line,#dfe3e9);border-radius:7px;background:var(--surface,#fff);color:var(--text,#151921)}
-.fm-title{margin:0;font-size:1rem;font-weight:600}
-.fm-root h4{margin:0 0 6px;font-size:.95rem}
-.fm-muted{margin:0;color:var(--muted,#596577)}
-.fm-root small{color:var(--muted,#596577)}
-.fm-choose,.fm-ops,.fm-audit,.fm-files{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.fm-choose li,.fm-op{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0;border-top:1px solid var(--line,#dfe3e9)}
-.fm-op>span{min-width:12rem;font-weight:500}
-.fm-op.off>span{color:var(--muted,#596577);font-weight:400}
-.fm-targets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.fm-btn{font:inherit;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:var(--surface-2,#f1f4f9);color:var(--text,#151921);cursor:pointer}
-.fm-btn:hover:not(:disabled){border-color:var(--accent,#1a4be0)}
-.fm-btn:disabled{opacity:.5;cursor:not-allowed}
-.fm-btn.danger{color:var(--bad,#b51d26);border-color:var(--bad,#b51d26)}
-.fm-btn.ghost{background:transparent}
-.fm-btn:focus-visible,.fm-input:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}
-.fm-preview{display:grid;gap:8px;padding:12px;border:1px solid var(--bad,#b51d26);border-radius:7px}
-.fm-preview label{display:grid;gap:4px}
-.fm-input{font:inherit;font-family:"Geist Mono",ui-monospace,monospace;padding:6px 8px;border-radius:5px;border:1px solid var(--line-strong,#c5ccd6);background:var(--surface,#fff);color:var(--text,#151921);max-width:20rem}
-.fm-row{display:flex;gap:8px;flex-wrap:wrap}
-.fm-files{font-family:"Geist Mono",ui-monospace,monospace;font-size:.85rem;color:var(--muted,#596577);margin-top:6px;gap:2px}
-.fm-plan code,.fm-msg code{font-family:"Geist Mono",ui-monospace,monospace}
-.fm-msg{margin:0}.fm-msg.ok,.fm-audit .ok{color:var(--ok,#047454)}.fm-msg.bad,.fm-audit .bad{color:var(--bad,#b51d26)}
-.fm-log summary{cursor:pointer;color:var(--muted,#596577)}
-.fm-audit li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:4px 0;border-top:1px solid var(--line,#dfe3e9);font-size:.88rem}
-.fm-audit time{font-family:"Geist Mono",ui-monospace,monospace;color:var(--muted,#596577)}
-@media (max-width:600px){.fm-op>span{min-width:0;width:100%}}`;
-  document.head.appendChild(s);
 }
 
 function stateFor(root) {
@@ -274,8 +239,7 @@ export function render(root, ctx) {
     root.replaceChildren();
     return;
   }
-  injectStyles();
-  root.classList.add('fm-root');
+  root.classList.add('fm-root', 'card');
   const st = stateFor(root);
   if (st.scope !== ctx.scope) {
     // Never carry a pending preview or result across machines.

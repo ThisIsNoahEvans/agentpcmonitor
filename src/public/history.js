@@ -30,14 +30,14 @@ const GROUPS = {
     ],
   },
   'm-disk': {
-    title: 'Disk & I/O',
+    title: 'Disk and I/O',
     color: 'var(--disk)',
     metrics: [
-      ['disk', 'Root /', '%'],
-      ['rx', 'Net ↓', 'B/s'],
-      ['tx', 'Net ↑', 'B/s'],
-      ['diskRead', 'Disk R', 'B/s'],
-      ['diskWrite', 'Disk W', 'B/s'],
+      ['disk', 'Used', '%'],
+      ['rx', 'Download', 'B/s'],
+      ['tx', 'Upload', 'B/s'],
+      ['diskRead', 'Disk read', 'B/s'],
+      ['diskWrite', 'Disk write', 'B/s'],
     ],
   },
 };
@@ -107,10 +107,10 @@ function draw(data) {
   });
 
   statsEl.innerHTML = [
-    ['Current', fmtChartValue(nowVal, unit, tempUnit), ''],
+    ['Now', fmtChartValue(nowVal, unit, tempUnit), ''],
     ['Average', fmtChartValue(avgVal, unit, tempUnit), ''],
     ['Peak', fmtChartValue(maxVal, unit, tempUnit), fmtTime(pts[peakIdx][0])],
-    ['Min', fmtChartValue(minVal, unit, tempUnit), ''],
+    ['Lowest', fmtChartValue(minVal, unit, tempUnit), ''],
   ].map(([k, v, sub]) => `<div class="hist-stat"><span>${k}</span><b class="num">${v}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`).join('');
 }
 
@@ -138,10 +138,10 @@ function renderControls() {
   if (!dlg || !group) return;
   document.getElementById('history-title').textContent = `${group.title} history`;
   dlg.querySelector('[data-metrics]').innerHTML = group.metrics
-    .map((m, i) => `<button type="button" data-m="${i}" class="${i === metricIdx ? 'active' : ''}">${m[1]}</button>`)
+    .map((m, i) => `<button type="button" data-m="${i}" aria-pressed="${i === metricIdx}" class="${i === metricIdx ? 'active' : ''}">${m[1]}</button>`)
     .join('');
   dlg.querySelector('[data-ranges]').innerHTML = RANGES
-    .map((r, i) => `<button type="button" data-r="${i}" class="${r === range ? 'active' : ''}">${r}</button>`)
+    .map((r, i) => `<button type="button" data-r="${i}" aria-pressed="${r === range}" class="${r === range ? 'active' : ''}">${r}</button>`)
     .join('');
 }
 

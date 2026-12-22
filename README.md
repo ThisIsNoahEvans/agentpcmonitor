@@ -6,7 +6,7 @@ A zero-dependency, self-hosted dashboard for Linux and Windows PCs that run AI c
 
 It is built around [T3 Code](https://t3.codes): it reads T3's state to show active agents, threads and worktrees. The system metrics work without it.
 
-![Local overview before the multi-PC redesign](assets/screenshot.png)
+![Overview of three PCs on a desktop](assets/screenshot.png)
 
 *Screenshot of a live system with names, paths and addresses replaced.*
 
@@ -22,7 +22,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
 - **History:** CPU, RAM, GPU, disk and I/O trends over 1h to 30d. Click a CPU, Memory, GPU or Disk card for the detail view and range picker.
 - **Alerts:** Web Push to your phone or desktop, with per-device categories.
-- **Layout & customisation:** slim navigation rail with live status badges across five views (Overview, AI, Agents, Machine, Storage), top attention pills, interactive hoverable charts, searchable/sortable tables, contextual inspectors, command palette (`⌘K` / `/`), pause/resume live stream (`P`), themes (Obsidian, Slate, Light, System), density toggle, and toggleable/reorderable Overview widgets.
+- **Layout & customisation:** five views (Overview, AI, Agents, Machine, Storage) split into named sections, with a sidebar on desktop and a bottom bar on phones. A bell lists current problems and links to each one. Rows open an inspector with the detail. Also: command palette (`⌘K` / `/`), pause/resume live stream (`P`), themes (Obsidian, Slate, Light, System), density toggle, and Overview widgets you can hide or reorder.
 - Live updates over Server-Sent Events, installable as a PWA with mobile bottom navigation.
 
 ## Requirements

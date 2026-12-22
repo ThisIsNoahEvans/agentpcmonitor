@@ -125,24 +125,6 @@ export function recommend(pcs, { os = '', tool = '', freeGiB = 10 } = {}) {
   });
 }
 
-const styles = `
-.fh { display: grid; gap: 12px; margin-block: 16px; color: var(--text); }
-.fh[hidden] { display: none; }
-.fh h2, .fh h3, .fh p { margin: 0; }
-.fh h2 { font-size: 1.25rem; }
-.fh h3 { font-size: 1rem; }
-.fh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
-.fh-card { min-width: 0; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
-.fh-meta { color: var(--text-2); font-size: .875rem; }
-.fh-form { display: flex; flex-wrap: wrap; gap: 8px 12px; }
-.fh-form label { display: grid; gap: 4px; font-size: .875rem; }
-.fh input { min-width: 0; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 8px; color: var(--text); background: var(--surface); font: inherit; }
-.fh button { width: fit-content; color: var(--accent); background: transparent; border: 0; padding: 2px; text-align: left; font: inherit; cursor: pointer; text-decoration: underline; }
-.fh canvas { width: 100%; height: 66px; background: var(--surface-2); border-radius: 5px; }
-.fh-legend { display: flex; gap: 12px; flex-wrap: wrap; }
-.fh-legend b { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
-`;
-
 const metrics = [['cpu', 'CPU', '--cpu'], ['memory', 'RAM', '--mem'], ['disk', 'Disk', '--disk']];
 const mounted = new WeakMap();
 
@@ -195,7 +177,7 @@ function forecastText(forecast) {
 function historyCard(parent, pc, summary, end, pick) {
   const card = node(parent, 'article', null, 'fh-card');
   const title = node(card, 'h3');
-  if (pick) node(title, 'button', name(pc)).addEventListener('click', () => pick(pc.id));
+  if (pick) node(title, 'button', name(pc), 'link-btn').addEventListener('click', () => pick(pc.id));
   else title.textContent = name(pc);
   const points = summary?.points ?? [];
   const last = points.at(-1);
@@ -206,8 +188,8 @@ function historyCard(parent, pc, summary, end, pick) {
   }
 
   const canvas = node(card, 'canvas');
-  canvas.width = 480;
-  canvas.height = 96;
+  canvas.width = 720;
+  canvas.height = 180;
   canvas.setAttribute('aria-hidden', 'true');
   draw(canvas, points, end);
   const legend = node(card, 'p', null, 'fh-meta fh-legend');
@@ -243,25 +225,27 @@ function historyCard(parent, pc, summary, end, pick) {
 }
 
 function createPanel(root) {
-  node(root, 'style', styles);
-  const section = node(root, 'section', null, 'fh');
-  node(section, 'h2', 'Machine history');
-  node(section, 'p', 'Last 24 hours · CPU, memory and disk · gaps mark missing observations', 'fh-meta');
-  const charts = node(section, 'div', null, 'fh-grid');
-  node(section, 'h2', 'Where to run work');
-  const form = node(section, 'form', null, 'fh-form');
+  const past = node(root, 'section', null, 'fh card');
+  past.setAttribute('data-in', 'history');
+  node(node(past, 'div', null, 'card-head'), 'h2', 'Last 24 hours');
+  const charts = node(past, 'div', null, 'fh-grid');
+  node(past, 'p', 'Breaks in a line are times the PC was not observed.', 'note');
+  const section = node(root, 'section', null, 'fh card');
+  section.setAttribute('data-in', 'placement');
+  node(node(section, 'div', null, 'card-head'), 'h2', 'Where to run work');
+  const form = node(section, 'form', null, 'toolbar fh-form');
   form.addEventListener('submit', (event) => event.preventDefault());
-  const os = node(node(form, 'label', 'Required OS'), 'input');
-  os.placeholder = 'Any OS';
-  const tool = node(node(form, 'label', 'Required tool'), 'input');
-  tool.placeholder = 'Any tool';
-  const free = node(node(form, 'label', 'Free disk required (GiB)'), 'input');
+  const os = node(node(form, 'label', 'System'), 'input', null, 'input');
+  os.placeholder = 'Any';
+  const tool = node(node(form, 'label', 'Tool'), 'input', null, 'input');
+  tool.placeholder = 'Any, or codex';
+  const free = node(node(form, 'label', 'Free disk (GiB)'), 'input', null, 'input');
   free.type = 'number';
   free.min = '0';
   free.step = 'any';
   free.value = '10';
-  const matches = node(section, 'div', null, 'fh-grid');
-  const panel = { section, charts, form, os, tool, free, matches };
+  const matches = node(section, 'div', null, 'rows fh-matches');
+  const panel = { sections: [past, section], charts, form, os, tool, free, matches };
   form.addEventListener('input', () => renderMatches(panel));
   return panel;
 }
@@ -284,23 +268,23 @@ function renderMatches(panel) {
   matches.replaceChildren();
   if (!results.length) node(matches, 'p', 'No machines in this view.', 'fh-meta');
   for (const [index, { pc, kind, reasons }] of results.entries()) {
-    const card = node(matches, 'article', null, 'fh-card');
+    const card = node(matches, 'article', null, `fh-match ${kind}`);
     node(card, 'h3', name(pc));
     const label = { match: index === 0 && results.length > 1 ? 'Top match' : 'Meets known requirements', verify: 'Requirements need verification', blocked: 'Unavailable for this workload' };
-    node(card, 'p', label[kind]);
+    node(card, 'p', label[kind], 'fh-fit');
     node(card, 'p', reasons.join(' · '), 'fh-meta');
   }
 }
 
 export function render(root, { snapshot, pcs, scope, view, selectPC }) {
-  const visible = view === 'machine' || view === 'overview';
+  const visible = view === 'machine';
   let panel = mounted.get(root);
   if (!panel && !visible) return;
   if (!panel) {
     panel = createPanel(root);
     mounted.set(root, panel);
   }
-  panel.section.hidden = !visible;
+  for (const section of panel.sections) section.hidden = !visible;
   if (!visible) return;
   panel.pcs = scope === 'all' ? pcs : pcs.filter((pc) => pc.id === scope);
   panel.snapshot = snapshot;

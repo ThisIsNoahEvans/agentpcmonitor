@@ -1,6 +1,9 @@
-function add(parent, tag, text) {
+import { fmtBytes } from './fmt.js';
+
+function add(parent, tag, text, className) {
   const node = parent.ownerDocument.createElement(tag);
   if (text != null) node.textContent = text;
+  if (className) node.className = className;
   parent.append(node);
   return node;
 }
@@ -18,22 +21,22 @@ export function serverURL({ reachable, linkHost, port }) {
 }
 
 const amount = (value) => value == null ? 'Unavailable' : String(value);
-const size = (value) => value == null ? 'Unavailable' :
-  `${value.complete ? '' : 'at least '}${(value.bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
+const size = (value) => value == null ? 'Unavailable' : `${value.complete ? '' : 'at least '}${fmtBytes(value.bytes)}`;
 
 function list(root, title, items, empty, paint) {
-  add(root, 'h4', title);
+  const group = add(root, 'div', null, 'hl-group');
+  add(group, 'h3', title);
   if (!items?.length) {
-    add(root, 'p', items ? empty : 'Unavailable');
+    add(group, 'p', items ? empty : 'Unavailable', 'fv-missing');
     return;
   }
-  const ul = add(root, 'ul');
+  const ul = add(group, 'ul', null, 'hl-list');
   for (const item of items) paint(add(ul, 'li'), item);
 }
 
 function machine(root, health, online) {
   list(root, 'Development servers', health.servers, 'No development listeners identified.', (li, server) => {
-    const label = `${server.name} · port ${server.port}`;
+    const label = `${server.name} on port ${server.port}`;
     const url = online ? serverURL(server) : null;
     if (url) {
       const link = add(li, 'a', label);
@@ -41,41 +44,61 @@ function machine(root, health, online) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     } else add(li, 'span', label);
-    add(li, 'span', server.reachable ? ' · HTTP responded on machine' : ' · HTTP response unavailable');
+    add(li, 'small', server.reachable ? 'Responding' : 'No HTTP response');
   });
   if (health.serversLimited) add(root, 'p', 'Showing up to 24 development listeners.');
   if (!health.processVisibility) add(root, 'p', 'Process list unavailable. Listener identification may be incomplete.');
   const { dockerContainers, t3, t3Service, runners } = health.services;
   list(root, 'Services', [
-    `Docker running containers · ${amount(dockerContainers)}`,
-    ...(t3Service ? [`T3 user service · ${t3Service}`] : []),
-    `T3 processes · ${amount(t3)}`,
-    `GitHub Actions runner listeners · ${amount(runners)}`,
-  ], '', (li, value) => { li.textContent = value; });
+    ['Docker containers running', amount(dockerContainers)],
+    ...(t3Service ? [['T3 Code service', t3Service]] : []),
+    ['T3 Code processes', amount(t3)],
+    ['GitHub runner listeners', amount(runners)],
+  ], '', (li, [label, value]) => { add(li, 'span', label); add(li, 'b', value); });
+}
+
+/** What a repository still needs, as [text, tone]. An empty tone is information, not a task. */
+function repoFlags(repo) {
+  const out = [];
+  if (repo.changed == null) out.push(['Changes unknown', '']);
+  else if (repo.changed) out.push([`${repo.changed} uncommitted`, 'warn']);
+  if (repo.unpushed) out.push([`${repo.unpushed} unpushed`, 'warn']);
+  const pr = repo.pullRequest;
+  if (pr) out.push([pr.ambiguous ? 'PR unclear' : `PR ${String(pr.state).toLowerCase()}${pr.draft ? ', draft' : ''}`, '']);
+  if (repo.linked && repo.stale) out.push([repo.merged ? 'Merged, unused' : 'Unused', 'warn']);
+  else if (repo.linked && repo.merged) out.push(['Merged', '']);
+  if (repo.locked) out.push(['Locked', '']);
+  return out;
 }
 
 function storage(root, health) {
-  list(root, 'Repositories and worktrees', health.repos, 'No repositories discovered.', (li, repo) => {
-    add(li, 'strong', repo.linked ? `${repo.repository} / ${repo.name}` : repo.name);
-    const details = [
-      repo.branch ?? 'Detached or unavailable',
-      `Changes: ${amount(repo.changed)}`,
-      `Ahead of upstream: ${amount(repo.unpushed)}`,
-      `PR: ${repo.pullRequest?.ambiguous ? 'Ambiguous head' : amount(repo.pullRequest?.state)}${repo.pullRequest?.draft ? ' (draft)' : ''}`,
-      `node_modules: ${size(repo.dependencies)}${repo.duplicateDependencies ? ' (also installed in main checkout)' : ''}`,
-    ];
-    if (repo.linked) details.push(
-      `Stale: ${amount(repo.stale)}`, `Merged by ancestry: ${amount(repo.merged)}`,
-      `Checkout size: ${size(repo.size)}`, ...(repo.locked ? ['Locked'] : []),
-    );
-    add(li, 'div', details.join(' · '));
-  });
+  const paint = (li, repo) => {
+    const main = add(li, 'span');
+    add(main, 'strong', repo.linked ? `${repo.repository} / ${repo.name}` : repo.name);
+    add(main, 'small', [
+      repo.branch ?? 'Detached, or branch unavailable',
+      repo.dependencies ? `node_modules ${size(repo.dependencies)}${repo.duplicateDependencies ? ', also in the main checkout' : ''}` : null,
+      repo.linked && repo.size ? `checkout ${size(repo.size)}` : null,
+    ].filter(Boolean).join(' · '));
+    const flags = add(li, 'span', null, 'hl-flags');
+    for (const [text, tone] of repoFlags(repo)) add(flags, 'span', text, `tag ${tone}`);
+  };
+  const repos = health.repos;
+  const open = repos?.filter((r) => repoFlags(r).some(([, tone]) => tone));
+  list(root, 'Repositories with something outstanding', open, repos?.length ? 'Every repository is clean and pushed.' : 'No repositories discovered.', paint);
+  if (repos && open.length && open.length < repos.length) {
+    const rest = add(root, 'details');
+    add(rest, 'summary', `${repos.length - open.length} more with nothing outstanding`);
+    const ul = add(rest, 'ul', null, 'hl-list');
+    for (const repo of repos) if (!open.includes(repo)) paint(add(ul, 'li'), repo);
+  }
   if (health.scanLimited) add(root, 'p', 'Repository scan reached its time or entry limit.');
   if (health.rootsUnavailable) add(root, 'p', `Repository discovery unavailable for ${health.rootsUnavailable} scan roots.`);
-  list(root, 'Caches and Xcode storage', health.caches, 'No cache locations configured.', (li, cache) => {
-    li.textContent = `${cache.name} · ${size(cache.size)}`;
+  list(root, 'Caches', health.caches, 'No cache locations configured.', (li, cache) => {
+    add(li, 'span', cache.name);
+    add(li, 'b', size(cache.size));
   });
-  list(root, 'Docker storage', health.dockerStorage, 'No Docker usage reported.', (li, item) => { li.textContent = item; });
+  list(root, 'Docker storage', health.dockerStorage, 'No Docker usage reported.', (li, item) => { add(li, 'span', item); });
 }
 
 const rendered = new WeakMap();
@@ -86,19 +109,20 @@ export function render(root, { pcs, view }) {
   rendered.set(root, signature);
   root.replaceChildren();
   if (view !== 'machine' && view !== 'storage') return;
-  add(root, 'h2', view === 'machine' ? 'Development and services' : 'Repository and cache health');
   if (!pcs.length) add(root, 'p', 'No machines in this view.');
   for (const pc of pcs) {
-    const section = add(root, 'section');
-    section.style.cssText = 'padding: 1rem; margin-block: .75rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); overflow-wrap: anywhere';
+    const section = add(root, 'section', null, 'card');
     const health = pc.extensions?.health;
     const online = pc.status === 'online';
-    add(section, 'h3', `${pc.name ?? pc.label ?? pc.id} · ${pc.status ?? 'status unavailable'}`);
+    const head = add(section, 'div', null, 'card-head');
+    add(head, 'h2', `${String(pc.name ?? pc.hostname ?? pc.label ?? pc.id).replace(/(.)\.local$/i, '$1')} · ${pc.status ?? 'status unavailable'}`);
     if (!health) {
-      add(section, 'p', 'Health data unavailable.');
+      add(section, 'p', !online && pc.status !== 'stale' ? 'Health data unavailable.'
+        : pc.id === 'local' ? 'The first check is still running. Results appear here within a minute.'
+        : 'Not reported. Service and repository checks need the companion on this PC; SSH readings do not include them.', 'note');
       continue;
     }
-    if (Number.isFinite(health.collectedAt)) add(section, 'p', `Collected ${new Date(health.collectedAt).toLocaleString()}`);
+    if (Number.isFinite(health.collectedAt)) add(head, 'span', `Checked ${new Date(health.collectedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 'meta');
     if (view === 'machine') machine(section, health, online);
     else storage(section, health);
   }

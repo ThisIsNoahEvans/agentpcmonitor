@@ -3,58 +3,6 @@
 // views only. Everything is built with textContent, so remote names, titles and links
 // can never inject markup, and only http(s) links are followed.
 
-const STYLE_ID = 'fleet-agents-style';
-const CSS = `
-.fa { display: grid; gap: 14px; margin: 0 0 18px; color: var(--text, inherit); }
-.fa * { box-sizing: border-box; }
-.fa-card { border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 12px; background: var(--surface, transparent); padding: 14px 16px; min-width: 0; }
-.fa-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; margin-bottom: 8px; }
-.fa h3, .fa h4 { margin: 0; font-size: 1rem; font-weight: 600; }
-.fa h4 { font-size: .86rem; color: var(--muted, #8b93a5); font-weight: 500; }
-.fa small, .fa-meta { color: var(--muted, #8b93a5); font-size: .8rem; }
-.fa-kpis { display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.fa-kpi b { font-size: 1.5rem; font-weight: 600; margin-right: 4px; }
-.fa-kpi.hot b { color: var(--warn, #f5b942); }
-.fa-list { list-style: none; margin: 0; padding: 0; display: grid; }
-.fa-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line, rgba(128,128,128,.2)); }
-.fa-row:first-child { border-top: 0; }
-.fa-row.stale { opacity: .6; }
-.fa-main { min-width: 0; overflow-wrap: anywhere; }
-.fa-main strong { font-weight: 600; }
-.fa-badge { font-size: .72rem; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; color: var(--muted, #8b93a5); }
-.fa-badge.approval, .fa-badge.question, .fa-badge.input { color: var(--warn, #f5b942); }
-.fa-badge.failed, .fa-badge.critical { color: var(--bad, #f87171); }
-.fa-badge.stalled, .fa-badge.warn { color: var(--warn, #f5b942); }
-.fa-badge.ok, .fa-badge.available { color: var(--ok, #34d399); }
-.fa-badge.partial { color: var(--warn, #f5b942); }
-.fa-badge.unavailable { color: var(--muted, #8b93a5); border-style: dashed; }
-.fa a, .fa-link { color: var(--accent, #38bdf8); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
-.fa a:hover, .fa-link:hover { text-decoration: underline; }
-.fa-btn { font: inherit; font-size: .82rem; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line-strong, rgba(128,128,128,.4)); background: transparent; color: inherit; cursor: pointer; }
-.fa-btn:hover { background: var(--surface-2, rgba(128,128,128,.12)); }
-.fa-btn[aria-pressed=true] { background: var(--accent-bg, rgba(56,189,248,.14)); border-color: var(--accent, #38bdf8); }
-.fa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.fa-empty { margin: 4px 0; color: var(--muted, #8b93a5); }
-.fa-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
-.fa-table th { text-align: left; font-weight: 500; color: var(--muted, #8b93a5); padding: 4px 10px 4px 0; }
-.fa-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--line, rgba(128,128,128,.2)); vertical-align: top; }
-.fa-scroll { overflow-x: auto; }
-.fa-signals { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.fa-strip { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin: 4px 0 10px; }
-.fa-strip i { height: 14px; border-radius: 3px; background: var(--line, rgba(128,128,128,.2)); }
-.fa-strip i.n1 { background: var(--accent, #38bdf8); opacity: .45; }
-.fa-strip i.n2 { background: var(--accent, #38bdf8); }
-.fa-strip i.warn { background: var(--warn, #f5b942); }
-.fa-strip i.critical { background: var(--bad, #f87171); }
-.fa-form { display: grid; gap: 10px; }
-.fa-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .88rem; }
-.fa-form input[type=time], .fa-form input[type=text], .fa-form select { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line-strong, rgba(128,128,128,.4)); background: transparent; color: inherit; }
-.fa-note { font-size: .82rem; margin: 2px 0; }
-.fa-note.bad { color: var(--bad, #f87171); }
-.fa-pre { white-space: pre-wrap; margin: 6px 0 0; font: inherit; font-size: .85rem; color: var(--muted, #8b93a5); }
-@media (max-width: 640px) { .fa-row { grid-template-columns: minmax(0, 1fr) auto; } .fa-row > :first-child { grid-column: 1 / -1; } }
-`;
-
 const KIND_LABEL = { approval: 'Approval', question: 'Question', input: 'Needs you', stalled: 'Stalled', failed: 'Failed' };
 const SIGNALS = [
   ['input', 'Needs you'], ['stalled', 'Stalled'], ['completion', 'Completion'], ['disconnect', 'Disconnect'],
@@ -176,7 +124,7 @@ function inboxList(doc, c, { canEdit, ctx, limit }) {
   const list = el(doc, 'ul', { class: 'fa-list' });
   for (const i of items) {
     const href = safeLink(i.url);
-    const open = href ? link(doc, href, 'Open in T3') : el(doc, 'small', { text: 'No T3 link available' });
+    const open = href ? link(doc, href, 'Open in T3') : el(doc, 'small', { class: 'fa-nolink', text: 'No T3 link available' });
     const who = c.machines.length > 1 || ctx.scope === 'all' ? ` · ${i.pcName}` : '';
     const where = [i.project, i.title].filter(Boolean).join(' · ');
     list.append(el(doc, 'li', { class: `fa-row${i.stale ? ' stale' : ''}` },
@@ -185,7 +133,7 @@ function inboxList(doc, c, { canEdit, ctx, limit }) {
         el(doc, 'strong', { text: where || 'Untitled thread' }),
         el(doc, 'div', {}, el(doc, 'small', { text: `${i.detail || ''}${who}${i.since ? ` · ${ago(i.since, ctx.now)}` : ''}${i.stale ? ' · last known, PC not responding' : ''}` }))),
       el(doc, 'div', {}, open,
-        i.kind === 'failed' && canEdit ? [' ', el(doc, 'button', { class: 'fa-btn', type: 'button', text: 'Dismiss', on: { click: () => ctx.act({ op: 'ack', id: i.id }) } })] : null)));
+        i.kind === 'failed' && canEdit ? [' ', el(doc, 'button', { class: 'btn', type: 'button', text: 'Dismiss', on: { click: () => ctx.act({ op: 'ack', id: i.id }) } })] : null)));
   }
   return el(doc, 'div', {}, list, c.inbox.length > limit ? el(doc, 'p', { class: 'fa-note', text: `${c.inbox.length - limit} more in the Agents view.` }) : null, notes);
 }
@@ -217,7 +165,7 @@ function timelineList(doc, data, ids, st, ctx, limit) {
   const root = el(doc, 'div', {});
   if (limit > 8) {
     put(root, el(doc, 'div', { class: 'fa-chips' }, TYPE_FILTERS.map(([id, label]) => el(doc, 'button', {
-      class: 'fa-btn', type: 'button', text: label, attrs: { 'aria-pressed': String(st.filter === id) },
+      class: 'btn', type: 'button', text: label, attrs: { 'aria-pressed': String(st.filter === id) },
       on: { click: () => { st.filter = id; ctx.redraw(); } },
     }))), strip(doc, all, ctx.now));
   }
@@ -236,7 +184,7 @@ function timelineList(doc, data, ids, st, ctx, limit) {
   }
   root.append(list);
   if (events.length > shown.length && limit > 8) {
-    root.append(el(doc, 'button', { class: 'fa-btn', type: 'button', text: `Show more (${events.length - shown.length})`, on: { click: () => { st.more = true; ctx.redraw(); } } }));
+    root.append(el(doc, 'button', { class: 'btn', type: 'button', text: `Show more (${events.length - shown.length})`, on: { click: () => { st.more = true; ctx.redraw(); } } }));
   }
   return root;
 }
@@ -261,12 +209,12 @@ function machineTable(doc, c, ctx) {
         return badge(doc, s.state, `${label}: ${s.state}`, s.note);
       })));
     return el(doc, 'tr', {},
-      el(doc, 'td', {}, name, el(doc, 'div', {}, el(doc, 'small', { text: `${m.status}${m.platform ? ` · ${m.platform}` : ''}${m.local ? ' · this monitor' : ''}` }))),
-      el(doc, 'td', {}, activity),
-      el(doc, 'td', {}, el(doc, 'div', { class: 'fa-signals' }, reads), support));
+      el(doc, 'td', { class: 'lead' }, name, el(doc, 'div', {}, el(doc, 'small', { text: `${m.status}${m.platform ? ` · ${m.platform}` : ''}${m.local ? ' · this monitor' : ''}` }))),
+      el(doc, 'td', { attrs: { 'data-label': 'Agents' } }, activity),
+      el(doc, 'td', { class: 'wide' }, el(doc, 'div', { class: 'fa-signals' }, reads), support));
   });
-  return el(doc, 'div', { class: 'fa-scroll' }, el(doc, 'table', { class: 'fa-table' },
-    el(doc, 'thead', {}, el(doc, 'tr', {}, el(doc, 'th', { text: 'Machine' }), el(doc, 'th', { text: 'Agents' }), el(doc, 'th', { text: 'Warnings and what this machine can report' }))),
+  return el(doc, 'div', {}, el(doc, 'table', { class: 'data fa-table' },
+    el(doc, 'thead', {}, el(doc, 'tr', {}, el(doc, 'th', { text: 'Machine' }), el(doc, 'th', { text: 'Agents' }), el(doc, 'th', { text: 'Warnings' }))),
     el(doc, 'tbody', {}, rows)));
 }
 
@@ -303,12 +251,12 @@ function settingsForm(doc, data, ids, st, ctx) {
   const qCritical = el(doc, 'input', { type: 'checkbox', checked: q.bypassCritical !== false, disabled: !can });
   const qInput = el(doc, 'input', { type: 'checkbox', checked: Boolean(s.bypassInput), disabled: !can });
   put(out, 
-    el(doc, 'h4', { text: 'Quiet hours' }),
+    el(doc, 'h3', { text: 'Quiet hours' }),
     el(doc, 'label', {}, qEnabled, 'Hold ordinary alerts between', qStart, 'and', qEnd, qTz),
     el(doc, 'label', {}, qCritical, 'Let critical warnings through (disk full, memory exhausted, overheating)'),
     el(doc, 'label', {}, qInput, 'Let approvals and questions through'),
     can ? el(doc, 'div', {}, el(doc, 'button', {
-      class: 'fa-btn', type: 'button', text: 'Save quiet hours', on: {
+      class: 'btn', type: 'button', text: 'Save quiet hours', on: {
         click: async () => {
           const a = await ctx.act({ op: 'quiet', quiet: { enabled: Boolean(qEnabled.checked), start: qStart.value, end: qEnd.value, tz: qTz.value.trim(), bypassCritical: Boolean(qCritical.checked) } });
           if (a.ok) await ctx.act({ op: 'bypass', bypassInput: Boolean(qInput.checked) });
@@ -322,12 +270,12 @@ function settingsForm(doc, data, ids, st, ctx) {
   const mTime = el(doc, 'input', { type: 'time', value: m.time || '08:00', disabled: !can });
   const oEnabled = el(doc, 'input', { type: 'checkbox', checked: o.enabled !== false, disabled: !can });
   put(out, 
-    el(doc, 'h4', { text: 'Summaries' }),
+    el(doc, 'h3', { text: 'Summaries' }),
     el(doc, 'label', {}, mEnabled, 'Morning summary at', mTime, el(doc, 'small', { text: `(${m.tz || 'UTC'})` })),
     el(doc, 'label', {}, oEnabled, 'Overnight summary when quiet hours end'),
     el(doc, 'div', {},
-      can ? [el(doc, 'button', { class: 'fa-btn', type: 'button', text: 'Save summaries', on: { click: () => ctx.act({ op: 'summaries', morning: { enabled: Boolean(mEnabled.checked), time: mTime.value, tz: m.tz }, overnight: { enabled: Boolean(oEnabled.checked) } }) } }), ' '] : null,
-      el(doc, 'button', { class: 'fa-btn', type: 'button', text: 'Preview summary', on: { click: async () => { const r = await post({ op: 'summary-preview' }); st.preview = r.ok ? `${r.summary.title}\n${r.summary.body}` : r.error || 'Preview failed'; ctx.redraw(true); } } })),
+      can ? [el(doc, 'button', { class: 'btn', type: 'button', text: 'Save summaries', on: { click: () => ctx.act({ op: 'summaries', morning: { enabled: Boolean(mEnabled.checked), time: mTime.value, tz: m.tz }, overnight: { enabled: Boolean(oEnabled.checked) } }) } }), ' '] : null,
+      el(doc, 'button', { class: 'btn', type: 'button', text: 'Preview summary', on: { click: async () => { const r = await post({ op: 'summary-preview' }); st.preview = r.ok ? `${r.summary.title}\n${r.summary.body}` : r.error || 'Preview failed'; ctx.redraw(true); } } })),
     st.preview ? el(doc, 'pre', { class: 'fa-pre', text: st.preview }) : null);
 
   const targets = [['all', 'All alerts'], ...(data.categories || []).map((c) => [c.id, c.label]), ...inScope(data.machines, ids).map((x) => [`pc:${x.id}`, x.name])];
@@ -335,36 +283,32 @@ function settingsForm(doc, data, ids, st, ctx) {
   if (ids.size === 1) { const only = [...ids][0]; if (targets.some(([v]) => v === `pc:${only}`)) target.value = `pc:${only}`; }
   const active = Object.entries(s.snoozes || {}).filter(([, until]) => until > ctx.now);
   put(out, 
-    el(doc, 'h4', { text: 'Snooze' }),
+    el(doc, 'h3', { text: 'Snooze' }),
     el(doc, 'div', { class: 'fa-chips' }, target,
-      SNOOZE_CHOICES.map(([v, label]) => el(doc, 'button', { class: 'fa-btn', type: 'button', text: label, disabled: !can, on: { click: () => ctx.act({ op: 'snooze', target: target.value, until: v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) } }))),
+      SNOOZE_CHOICES.map(([v, label]) => el(doc, 'button', { class: 'btn', type: 'button', text: label, disabled: !can, on: { click: () => ctx.act({ op: 'snooze', target: target.value, until: v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) } }))),
     active.length ? el(doc, 'ul', { class: 'fa-list' }, active.map(([key, until]) => {
       const label = targets.find(([v]) => v === key)?.[1] || key;
       return el(doc, 'li', { class: 'fa-row' }, badge(doc, 'warn', 'Snoozed'), el(doc, 'span', { text: `${label} until ${new Date(until).toLocaleString()}` }),
-        can ? el(doc, 'button', { class: 'fa-btn', type: 'button', text: 'Resume', on: { click: () => ctx.act({ op: 'snooze', target: key, until: 'off' }) } }) : el(doc, 'span'));
+        can ? el(doc, 'button', { class: 'btn', type: 'button', text: 'Resume', on: { click: () => ctx.act({ op: 'snooze', target: key, until: 'off' }) } }) : el(doc, 'span'));
     })) : el(doc, 'p', { class: 'fa-note', text: 'Nothing is snoozed.' }));
   return out;
 }
 
 // --- render ----------------------------------------------------------------------
 
-function ensureStyle(doc) {
-  if (doc.getElementById?.(STYLE_ID)) return;
-  const style = el(doc, 'style', { id: STYLE_ID, text: CSS });
-  (doc.head || doc.body)?.append(style);
-}
-
 function card(doc, title, meta, body) {
   return el(doc, 'section', { class: 'fa-card' },
-    el(doc, 'div', { class: 'fa-head' }, el(doc, 'h3', { text: title }), meta ? el(doc, 'span', { class: 'fa-meta', text: meta }) : null), body);
+    el(doc, 'div', { class: 'fa-head' }, el(doc, 'h2', { text: title }), meta ? el(doc, 'span', { class: 'fa-meta', text: meta }) : null), body);
 }
 
 // Replace a section's content only when its own signature changed (and never
 // while the person is typing in it), so live updates do not eat form input.
-function paint(st, name, parent, sig, build, { skipWhileFocused = false } = {}) {
+function paint(st, name, parent, sig, build, { skipWhileFocused = false, section = null } = {}) {
   let slot = st.sections[name];
   if (!slot) {
     slot = parent.ownerDocument.createElement('div');
+    slot.className = `fa-part fa-${name}`;
+    if (section) slot.setAttribute('data-in', section);
     st.sections[name] = slot;
   }
   if (slot.parentNode !== parent) parent.append(slot);
@@ -384,7 +328,6 @@ export function render(root, { snapshot, pcs, scope, view, selectPC } = {}) {
     st.sigs = {};
     return;
   }
-  ensureStyle(doc);
   const data = snapshot?.fleet?.agents;
   const list = Array.isArray(pcs) ? pcs : [];
   const ids = new Set(list.map((p) => String(p.id)));
@@ -440,18 +383,18 @@ export function render(root, { snapshot, pcs, scope, view, selectPC } = {}) {
   const base = JSON.stringify([view, [...ids].sort(), minute, canEdit]);
 
   if (view === 'overview') {
-    paint(st, 'overview', frame, `${base}${JSON.stringify([c.inbox, c.machines, data.timeline?.slice(0, 5)])}`, () => card(doc, 'Agents across your PCs', scope === 'all' ? 'All machines' : 'Selected machine',
+    paint(st, 'overview', frame, `${base}${JSON.stringify([c.inbox, c.machines, data.timeline?.slice(0, 5)])}`, () => card(doc, scope === 'all' ? 'Agents across your PCs' : 'Agents on this PC', null,
       el(doc, 'div', {}, kpis(doc, c),
-        el(doc, 'h4', { text: 'Needs your attention' }), inboxList(doc, c, { canEdit: false, ctx, limit: 5 }),
-        el(doc, 'h4', { text: 'Recent activity' }), timelineList(doc, data, ids, { filter: 'all', more: false }, ctx, 4),
-        el(doc, 'p', { class: 'fa-note' }, el(doc, 'a', { href: '#agents', text: 'Open the Agents view', attrs: { 'data-goto': 'agents' } })))));
+        el(doc, 'h3', { text: 'Needs your attention' }), inboxList(doc, c, { canEdit: false, ctx, limit: 5 }),
+        el(doc, 'h3', { text: 'Recent activity' }), timelineList(doc, data, ids, { filter: 'all', more: false }, ctx, 4),
+        el(doc, 'p', { class: 'fa-note' }, el(doc, 'a', { href: '#agents', class: 'link-btn', text: 'Open Agents', attrs: { 'data-goto': 'agents' } })))));
     return;
   }
 
-  paint(st, 'summary', frame, `${base}${JSON.stringify([c.inbox.length, c.needs, c.stalled, c.failed, c.down, c.running])}`, () => card(doc, 'Agents', scope === 'all' ? 'All machines' : 'Selected machine', kpis(doc, c)));
-  paint(st, 'inbox', frame, `${base}${JSON.stringify([c.inbox, c.machines.map((m) => [m.id, !!m.counts])])}`, () => card(doc, 'Inbox', 'Approvals, questions, stalled and failed runs', inboxList(doc, c, { canEdit, ctx, limit: 50 })));
-  paint(st, 'machines', frame, `${base}${JSON.stringify(c.machines)}`, () => card(doc, 'Machines and signals', 'Unavailable means the machine does not report it, not that it is fine', machineTable(doc, c, ctx)));
-  paint(st, 'timeline', frame, `${base}${st.filter}${st.more}${JSON.stringify(timelineEvents(data, ids, 'all'))}`, () => card(doc, 'Activity timeline', 'Newest first', timelineList(doc, data, ids, st, ctx, 40)));
-  paint(st, 'alerts', frame, `${base}${JSON.stringify(inScope(data.alerts, ids).slice(0, 15))}`, () => card(doc, 'Notifications', 'What was pushed, held or left to the host', alertsLog(doc, data, ids, ctx)));
-  paint(st, 'settings', frame, `${JSON.stringify([data.settings, st.canEdit, st.editError, st.preview, [...ids].sort()])}`, () => card(doc, 'Quiet hours, snooze and summaries', null, settingsForm(doc, data, ids, st, ctx)), { skipWhileFocused: true });
+  paint(st, 'summary', frame, `${base}${JSON.stringify([c.inbox.length, c.needs, c.stalled, c.failed, c.down, c.running])}`, () => card(doc, 'Agents', null, kpis(doc, c)), { section: 'now' });
+  paint(st, 'inbox', frame, `${base}${JSON.stringify([c.inbox, c.machines.map((m) => [m.id, !!m.counts])])}`, () => card(doc, 'Inbox', 'Approvals, questions, stalled and failed runs', inboxList(doc, c, { canEdit, ctx, limit: 50 })), { section: 'now' });
+  paint(st, 'machines', frame, `${base}${JSON.stringify(c.machines)}`, () => card(doc, 'Machines and signals', 'Unavailable means the machine does not report it, not that it is fine', machineTable(doc, c, ctx)), { section: 'signals' });
+  paint(st, 'timeline', frame, `${base}${st.filter}${st.more}${JSON.stringify(timelineEvents(data, ids, 'all'))}`, () => card(doc, 'Activity timeline', 'Newest first', timelineList(doc, data, ids, st, ctx, 40)), { section: 'activity' });
+  paint(st, 'alerts', frame, `${base}${JSON.stringify(inScope(data.alerts, ids).slice(0, 15))}`, () => card(doc, 'Notifications', 'What was pushed, held or left to the host', alertsLog(doc, data, ids, ctx)), { section: 'notify' });
+  paint(st, 'settings', frame, `${JSON.stringify([data.settings, st.canEdit, st.editError, st.preview, [...ids].sort()])}`, () => card(doc, 'Quiet hours, snooze and summaries', null, settingsForm(doc, data, ids, st, ctx)), { skipWhileFocused: true, section: 'notify' });
 }

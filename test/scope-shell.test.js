@@ -70,6 +70,9 @@ test('router scopes views to All PCs or one PC and keeps hub panels inert elsewh
   t.after(() => { for (const k of ['window', 'document', 'location', 'history', 'localStorage', 'CSS', 'CustomEvent', 'Event', 'requestAnimationFrame']) delete globalThis[k]; });
   const tabs = await import('../src/public/tabs.js');
   assert.deepEqual(tabs.parseHash('#pcs'), { view: 'overview', scope: 'all' }, 'legacy All PCs links still work');
+  assert.deepEqual(tabs.parseHash('#machine/local/runners'), { view: 'machine', scope: 'local', sub: 'runners' });
+  assert.deepEqual(tabs.parseHash('#machine/local/nope'), { view: 'machine', scope: 'local' }, 'unknown sections are ignored');
+  assert.ok(!tabs.subsFor('machine', 'peer').some((x) => ['runners', 'worktrees'].includes(x.id)), 'hub-only sections stay with the hub');
   assert.equal(tabs.parseHash('#nope'), null);
   assert.equal(tabs.getActiveTab(), 'machine');
 
@@ -134,5 +137,18 @@ test('shell loads only the contracted feature modules and forwards fleet deltas'
   assert.match(appSrc, /mod\.render\(root, ctx\)/);
   for (const action of ['refreshLimitsAction', 'rescanStorageAction', 'runCleanupAction']) {
     assert.match(appSrc, new RegExp(`function ${action}\\([^)]*\\) \\{\\n  ensureHubScope\\(\\);`), `${action} acts on the hub in view`);
+  }
+});
+
+test('every section has a visibility rule and at least one panel', async () => {
+  const css = await fs.readFile(new URL('../src/public/style.css', import.meta.url), 'utf8');
+  const pub = new URL('../src/public/', import.meta.url);
+  const src = (await Promise.all(['index.html', 'app.js', 'fleet-agents.js', 'fleet-history.js'].map((f) => fs.readFile(new URL(f, pub), 'utf8')))).join('\n');
+  const tabsSrc = await fs.readFile(new URL('tabs.js', pub), 'utf8');
+  const ids = [...tabsSrc.slice(tabsSrc.indexOf('export const SUBS'), tabsSrc.indexOf('export function subsFor')).matchAll(/id: '(\w+)'/g)].map((m) => m[1]);
+  assert.ok(ids.length > 10);
+  for (const id of ids) {
+    assert.ok(css.includes(`body[data-sub="${id}"] .panel [data-in]:not([data-in="${id}"])`), `${id} has no CSS rule`);
+    assert.match(src, new RegExp(`data-in="${id}"|'data-in', '${id}'|section: '${id}'|'${id}'[,\\s]`), `${id} has no panel`);
   }
 });

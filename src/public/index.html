@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-type="software" data-density="comfortable">
+<html lang="en" data-theme="obsidian" data-density="comfortable">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#111213">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,61 +12,65 @@
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="page-type" content="software">
-  <meta name="site-kind" content="software">
   <meta name="description" content="Compare agent PCs, inspect T3 threads and check system capacity.">
   <title>Agent PC Monitor</title>
-  <link rel="stylesheet" href="/style.css?v=22">
+  <script>
+    // Apply the saved theme before first paint.
+    try {
+      const p = JSON.parse(localStorage.getItem('apm:prefs:v2') || '{}');
+      const light = matchMedia('(prefers-color-scheme: light)').matches;
+      document.documentElement.dataset.theme = !p.theme || p.theme === 'system' ? (light ? 'light' : 'obsidian') : p.theme;
+      document.documentElement.dataset.density = p.density === 'compact' ? 'compact' : 'comfortable';
+    } catch {}
+    // A new release replaces the service worker and its cache: reload once so page and modules match.
+    if (navigator.serviceWorker?.controller) {
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+    }
+  </script>
+  <link rel="stylesheet" href="/style.css?v=23">
 </head>
 <body>
   <a class="skip" href="#content">Skip to dashboard</a>
   <div class="shell">
     <aside class="rail" aria-label="Primary navigation">
       <button id="btn-host-info" class="brand" type="button" title="System details">
-        <span class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M4 15.5L9.5 6l4.5 7.5L16.5 9 20 15.5"/><circle cx="19.5" cy="6.5" r="2"/></svg>
-        </span>
+        <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 15.5L9.5 6l4.5 7.5L16.5 9 20 15.5"/><circle cx="19.5" cy="6.5" r="2"/></svg></span>
         <span class="brand-text">
           <strong id="host-name">PC Monitor</strong>
-          <small id="host-sub" class="muted">Connecting…</small>
+          <small id="host-sub">Connecting…</small>
         </span>
-      </button>
-
-      <button id="btn-cmd" class="cmd-trigger" type="button" aria-label="Quick jump">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <span>Jump to…</span>
-        <kbd>⌘K</kbd>
       </button>
 
       <div class="scope hidden" id="scope-rail" role="radiogroup" aria-label="Computers in scope"></div>
 
-      <nav class="nav" role="tablist" aria-label="Sections" aria-orientation="vertical">
-        <button class="tab" role="tab" data-tab="overview">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+      <nav class="nav" role="tablist" aria-label="Views" aria-orientation="vertical">
+        <button class="tab" role="tab" data-tab="overview" title="Overview">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
           <span class="tab-label">Overview</span>
-          <span class="nav-meta" data-meta="overview"></span>
+          <span class="nav-meta num" data-meta="overview"></span>
           <i class="tdot" aria-hidden="true"></i>
         </button>
-        <button class="tab" role="tab" data-tab="ai">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>
+        <button class="tab" role="tab" data-tab="ai" title="AI">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>
           <span class="tab-label">AI</span>
           <span class="nav-meta num" data-meta="ai"></span>
           <i class="tdot" aria-hidden="true"></i>
         </button>
-        <button class="tab" role="tab" data-tab="agents">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        <button class="tab" role="tab" data-tab="agents" title="Agents">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
           <span class="tab-label">Agents</span>
           <span class="nav-meta num" data-meta="agents"></span>
           <i class="tdot" aria-hidden="true"></i>
         </button>
-        <button class="tab" role="tab" data-tab="machine">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+        <button class="tab" role="tab" data-tab="machine" title="Machine">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
           <span class="tab-label">Machine</span>
           <span class="nav-meta num" data-meta="machine"></span>
           <i class="tdot" aria-hidden="true"></i>
         </button>
-        <button class="tab" role="tab" data-tab="storage">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+        <button class="tab" role="tab" data-tab="storage" title="Storage">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
           <span class="tab-label">Storage</span>
           <span class="nav-meta num" data-meta="storage"></span>
           <i class="tdot" aria-hidden="true"></i>
@@ -75,165 +79,85 @@
 
       <div class="rail-foot">
         <button id="btn-reauth" class="btn primary full hidden" type="button">Sign in again</button>
-        <button id="btn-live" class="live-btn" type="button" title="Pause or resume live updates (P)">
-          <span class="dot" aria-hidden="true"></span>
-          <span id="live-text">Connecting</span>
-          <span class="live-hint" id="live-action"></span>
+        <button id="btn-cmd" class="foot-btn" type="button" title="Search (/)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Search</span><kbd>/</kbd></button>
+        <button id="btn-customize" class="foot-btn" type="button" title="Customize (,)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Customize</span><kbd>,</kbd></button>
+        <button id="btn-live" class="foot-btn live-btn" type="button" title="Pause or resume live updates (P)">
+          <span class="dot" aria-hidden="true"></span><span id="live-text">Connecting</span><small id="live-action"></small>
         </button>
-        <div class="rail-tools">
-          <button id="btn-alerts" class="tool-btn" type="button" title="Alerts (A)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-            <span>Alerts</span>
-            <span id="alerts-badge" class="badge hidden"></span>
-          </button>
-          <button id="btn-customize" class="tool-btn icon-only" type="button" title="Customize (,)" aria-label="Customize dashboard">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
-          </button>
-        </div>
       </div>
     </aside>
 
     <div class="workspace">
       <header class="topbar">
-        <div class="topbar-left">
-          <button aria-label="Local system details" id="btn-mobile-host" class="mobile-brand" type="button">
-            <span class="logo sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 15.5L9.5 6l4.5 7.5L16.5 9 20 15.5"/><circle cx="19.5" cy="6.5" r="2"/></svg></span>
+        <div class="bar">
+          <h1 class="view-title" id="view-title">Overview</h1>
+          <button id="scope-switch" class="scope-switch hidden" type="button" aria-haspopup="dialog">
+            <i class="sdot" id="scope-dot" aria-hidden="true"></i><span id="scope-crumb"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
           </button>
-          <h1 class="view-heading"><span id="view-title" class="view-title">Overview</span><span id="scope-crumb" class="scope-crumb"></span></h1>
-          <button id="scope-back" class="btn ghost sm scope-back hidden" type="button" title="Back to all PCs (0)">← All PCs</button>
-          <div class="scope scope-strip hidden" id="scope-strip" role="radiogroup" aria-label="Computers in scope"></div>
-          <div id="attention" class="attention" aria-live="polite"></div>
+          <button id="scope-back" class="btn ghost scope-back hidden" type="button" title="Back to all PCs (0)">All PCs</button>
+          <div class="bar-end">
+            <div id="attention" class="attention"></div>
+            <button id="btn-alerts" class="icon-btn" type="button" aria-label="Alerts" title="Alerts (A)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg><span id="issues-badge" class="badge hidden"></span></button>
+            <button id="btn-more" class="icon-btn phone-only" type="button" aria-label="More" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
+          </div>
         </div>
-        <div class="topbar-right">
-          <button id="btn-top-live" class="icon-btn mobile-only" type="button" aria-label="Live status" title="Pause / resume"><span class="m-live-dot"></span></button>
-          <button id="btn-top-cmd" class="icon-btn mobile-only" type="button" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
-          <button id="btn-top-alerts" class="icon-btn mobile-only" type="button" aria-label="Alerts">
-            <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-            <span id="alerts-badge-sm" class="badge sm hidden"></span>
-          </button>
-          <button id="btn-top-customize" class="icon-btn mobile-only" type="button" aria-label="Customize"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
-        </div>
+        <nav id="subnav" class="subnav hidden" aria-label="Sections"></nav>
       </header>
 
       <main class="content" id="content" tabindex="-1">
-        <!-- OVERVIEW -->
         <section class="panel view-overview" id="tab-overview" role="tabpanel" data-panel="overview">
           <div class="scope-view" id="sv-overview"></div>
           <div class="host-detail ov" data-host-only>
-          <section class="hero" id="hero-grid">
-            <article class="card metric" id="m-cpu" tabindex="0" role="button" aria-label="CPU history"></article>
-            <article class="card metric" id="m-mem" tabindex="0" role="button" aria-label="Memory history"></article>
-            <article class="card metric" id="m-gpu" tabindex="0" role="button" aria-label="GPU history"></article>
-            <article class="card metric" id="m-disk" tabindex="0" role="button" aria-label="Disk and I/O history"></article>
+          <section id="hub-attention" class="fv-section"></section>
+          <section class="hero card" id="hero-grid" aria-label="Hub readings">
+            <article class="metric" id="m-cpu" tabindex="0" role="button" aria-label="CPU history"></article>
+            <article class="metric" id="m-mem" tabindex="0" role="button" aria-label="Memory history"></article>
+            <article class="metric" id="m-gpu" tabindex="0" role="button" aria-label="GPU history"></article>
+            <article class="metric" id="m-disk" tabindex="0" role="button" aria-label="Disk and I/O history"></article>
           </section>
 
           <div class="ov-grid" id="ov-grid">
-            <div class="ov-col ov-main" id="ov-col-main"></div>
-            <div class="ov-col ov-side" id="ov-col-side"></div>
+            <div class="ov-col" id="ov-col-main"></div>
+            <div class="ov-col" id="ov-col-side"></div>
           </div>
 
-          <!-- Modular Overview Widgets (mounted into ov-col-main / ov-col-side per user prefs) -->
+          <!-- Overview widgets, mounted into the columns per user prefs -->
           <div id="ov-pool" class="hidden">
             <section class="card widget" id="w-ai" data-widget="ai">
-              <div class="card-head">
-                <h2>AI capacity</h2>
-                <span id="ov-limits-meta" class="meta"></span>
-                <div class="head-controls">
-                  <div class="seg sm" id="ov-limits-filter" role="group" aria-label="Filter accounts">
-                    <button type="button" class="active" data-f="all">All</button>
-                    <button type="button" data-f="ready">Ready</button>
-                  </div>
-                  <div class="seg sm" data-limits-mode role="group" aria-label="Display mode">
-                    <button type="button" data-mode="left">Left</button>
-                    <button type="button" data-mode="used">Used</button>
-                  </div>
-                  <a class="link-btn" href="#ai" data-goto="ai">Manage →</a>
-                </div>
-              </div>
+              <div class="card-head"><h2>AI allowance</h2><span id="ov-limits-meta" class="meta"></span><div class="head-controls"><div class="seg" id="ov-limits-filter" role="group" aria-label="Filter accounts"><button type="button" class="active" data-f="all" aria-pressed="true">All</button><button type="button" data-f="ready" aria-pressed="false">Ready</button></div><div class="seg" data-limits-mode role="group" aria-label="Show allowance as"><button type="button" data-mode="left" aria-pressed="false">Left</button><button type="button" data-mode="used" aria-pressed="false">Used</button></div><a class="link-btn" href="#ai" data-goto="ai">Accounts</a></div></div>
               <div id="limits-compact" class="limits-compact"></div>
             </section>
-
-            <section class="card widget fill" id="w-activity" data-widget="activity">
-              <div class="card-head">
-                <h2>Activity</h2>
-                <div class="series-toggles" id="ov-series-toggles">
-                  <button type="button" class="series-pill active" data-series="cpu"><i style="background:var(--cpu)"></i>CPU</button>
-                  <button type="button" class="series-pill active" data-series="mem"><i style="background:var(--mem)"></i>RAM</button>
-                  <button type="button" class="series-pill active" data-series="agents"><i style="background:var(--gpu)"></i>Agents</button>
-                </div>
-                <div class="head-controls">
-                  <div class="seg sm" id="ov-act-range" role="group" aria-label="Activity range">
-                    <button type="button" data-range="24h" class="active">24h</button>
-                    <button type="button" data-range="7d">7d</button>
-                  </div>
-                  <a class="link-btn" href="#agents" data-goto="agents">Timeline</a>
-                </div>
+            <section class="card widget" id="w-activity" data-widget="activity">
+              <div class="card-head"><h2>Activity</h2><div class="head-controls"><div class="seg" id="ov-act-range" role="group" aria-label="Activity range"><button type="button" data-range="24h" class="active" aria-pressed="true">24h</button><button type="button" data-range="7d" aria-pressed="false">7d</button></div><a class="link-btn" href="#agents" data-goto="agents" data-goto-sub="timeline">Timeline</a></div></div>
+              <div class="series-toggles" id="ov-series-toggles">
+                <button type="button" class="series-pill active" data-series="cpu"><i style="background:var(--cpu)"></i>CPU</button>
+                <button type="button" class="series-pill active" data-series="mem"><i style="background:var(--mem)"></i>RAM</button>
+                <button type="button" class="series-pill active" data-series="agents"><i style="background:var(--gpu)"></i>Agents</button>
               </div>
               <div id="ov-activity" class="chart-box"></div>
             </section>
-
-            <section class="card widget fill" id="w-agents" data-widget="agents">
-              <div class="card-head">
-                <h2>Active agents</h2>
-                <span id="ov-agents-meta" class="meta"></span>
-                <div class="head-controls">
-                  <a class="link-btn" href="#agents" data-goto="agents">All</a>
-                </div>
-              </div>
-              <div id="ov-agents" class="list-stack scroll"></div>
+            <section class="card widget" id="w-agents" data-widget="agents">
+              <div class="card-head"><h2>Agent processes</h2><span id="ov-agents-meta" class="meta"></span><div class="head-controls"><a class="link-btn" href="#agents" data-goto="agents" data-goto-sub="now">Agents</a></div></div>
+              <div id="ov-agents" class="rows"></div>
             </section>
-
             <section class="card widget" id="w-runners" data-widget="runners">
-              <div class="card-head">
-                <h2>Runners</h2>
-                <span id="ov-runners-meta" class="meta"></span>
-                <div class="head-controls">
-                  <a class="link-btn" href="#machine" data-goto="machine">All</a>
-                </div>
-              </div>
-              <div id="ov-runners" class="ov-runners-wrap"></div>
+              <div class="card-head"><h2>Runners</h2><span id="ov-runners-meta" class="meta"></span><div class="head-controls"><a class="link-btn" href="#machine" data-goto="machine" data-goto-sub="runners">Runners</a></div></div>
+              <div id="ov-runners"></div>
             </section>
-
             <section class="card widget" id="w-thermals" data-widget="thermals">
-              <div class="card-head">
-                <h2>Thermals &amp; power</h2>
-                <div class="head-controls">
-                  <a class="link-btn" href="#machine" data-goto="machine">Machine</a>
-                </div>
-              </div>
+              <div class="card-head"><h2>Thermals and power</h2><div class="head-controls"><a class="link-btn" href="#machine" data-goto="machine" data-goto-sub="system">System</a></div></div>
               <div id="ov-thermals" class="sensor-grid"></div>
             </section>
-
             <section class="card widget" id="w-processes" data-widget="processes">
-              <div class="card-head">
-                <h2>Top processes</h2>
-                <span id="ov-procs-meta" class="meta"></span>
-                <div class="head-controls">
-                  <a class="link-btn" href="#machine" data-goto="machine">All</a>
-                </div>
-              </div>
+              <div class="card-head"><h2>Top processes</h2><span id="ov-procs-meta" class="meta"></span><div class="head-controls"><a class="link-btn" href="#machine" data-goto="machine" data-goto-sub="system">System</a></div></div>
               <div id="ov-procs" class="compact-table"></div>
             </section>
-
             <section class="card widget" id="w-storage" data-widget="storage">
-              <div class="card-head">
-                <h2>Storage</h2>
-                <span id="ov-storage-meta" class="meta"></span>
-                <div class="head-controls">
-                  <a class="link-btn" href="#storage" data-goto="storage">Details</a>
-                </div>
-              </div>
-              <div id="ov-storage" class="fs-compact"></div>
+              <div class="card-head"><h2>Storage</h2><span id="ov-storage-meta" class="meta"></span><div class="head-controls"><a class="link-btn" href="#storage" data-goto="storage" data-goto-sub="disks">Disks</a></div></div>
+              <div id="ov-storage" class="fs-list"></div>
             </section>
-
             <section class="card widget" id="w-usage" data-widget="usage">
-              <div class="card-head">
-                <h2>Usage by project</h2>
-                <span id="ov-usage-meta" class="meta"></span>
-                <div class="head-controls">
-                  <a class="link-btn" href="#ai" data-goto="ai">All</a>
-                </div>
-              </div>
+              <div class="card-head"><h2>Usage by project</h2><span id="ov-usage-meta" class="meta"></span><div class="head-controls"><a class="link-btn" href="#ai" data-goto="ai" data-goto-sub="projects">Projects</a></div></div>
               <div id="ov-usage" class="compact-table"></div>
             </section>
           </div>
@@ -241,255 +165,189 @@
           <div class="fleet-slots" data-slots="overview"></div>
         </section>
 
-        <!-- AI -->
         <section class="panel view-ai hidden" id="tab-ai" role="tabpanel" data-panel="ai">
           <div class="scope-view" id="sv-ai"></div>
           <div class="host-detail ai" data-host-only>
-          <section class="card fill">
-            <div class="card-head">
-              <h2>Accounts</h2>
-              <span id="limits-meta" class="meta"></span>
-              <div class="head-controls">
-                <div class="seg sm" data-limits-mode role="group" aria-label="Display mode">
-                  <button type="button" data-mode="left">Left</button>
-                  <button type="button" data-mode="used">Used</button>
-                </div>
-                <button id="btn-refresh-limits" class="btn ghost sm" type="button" title="Refresh limits">Refresh</button>
-              </div>
+          <section class="card" data-in="accounts">
+            <div class="card-head"><h2>Accounts</h2><span id="limits-meta" class="meta"></span>
+              <div class="head-controls"><div class="seg" data-limits-mode role="group" aria-label="Show allowance as"><button type="button" data-mode="left" aria-pressed="false">Left</button><button type="button" data-mode="used" aria-pressed="false">Used</button></div><button id="btn-refresh-limits" class="btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/></svg>Refresh</button></div>
             </div>
             <div class="toolbar">
-              <input id="ai-search" class="input sm" type="search" placeholder="Filter accounts…" aria-label="Filter AI accounts">
-              <div id="ai-providers" class="pill-bar"></div>
-              <select id="ai-sort" class="select sm" aria-label="Sort accounts">
-                <option value="headroom">Best headroom</option>
-                <option value="pressure">Highest usage</option>
-                <option value="reset">Resetting soon</option>
+              <input id="ai-search" class="input grow" type="search" placeholder="Find an account" aria-label="Filter AI accounts">
+              <select id="ai-sort" class="select" aria-label="Sort accounts">
+                <option value="headroom">Most left first</option>
+                <option value="pressure">Most used first</option>
+                <option value="reset">Resetting soonest</option>
                 <option value="name">Name</option>
               </select>
+              <div id="ai-providers" class="pill-bar" role="group" aria-label="Provider"></div>
             </div>
-            <div class="scroll">
-              <div id="limits-grid" class="limits-table"></div>
-            </div>
+            <div id="limits-grid" class="rows"></div>
           </section>
 
-          <section class="card fill">
-            <div class="card-head">
-              <h2>Usage by project</h2>
-              <span id="usage-meta" class="meta"></span>
-              <div class="head-controls">
-                <input id="usage-search" class="input sm w-160" type="search" placeholder="Filter projects…" aria-label="Filter projects">
-              </div>
-            </div>
-            <div id="usage-body" class="scroll"></div>
+          <section class="card" data-in="projects">
+            <div class="card-head"><h2>Usage by project</h2><span id="usage-meta" class="meta"></span></div>
+            <div class="toolbar"><input id="usage-search" class="input grow" type="search" placeholder="Find a project" aria-label="Filter projects"></div>
+            <div id="usage-body"></div>
           </section>
           </div>
           <div class="fleet-slots" data-slots="ai"></div>
         </section>
 
-        <!-- AGENTS -->
         <section class="panel view-agents hidden" id="tab-agents" role="tabpanel" data-panel="agents">
           <div class="scope-view" id="sv-agents"></div>
           <div class="host-detail agents-tab" data-host-only>
-          <div id="tl-stats" class="kpis"></div>
-          <div class="agents-split">
-            <section class="card timeline fill" id="timeline">
-              <div class="card-head">
-                <h2>Timeline</h2>
-                <div class="toolbar inline">
-                  <input id="tl-search" class="input sm w-160" type="search" placeholder="Filter threads…" aria-label="Filter timeline threads">
-                  <div class="seg sm" id="tl-state-filter" role="group" aria-label="Filter state">
-                    <button type="button" data-state="all" class="active">All</button>
-                    <button type="button" data-state="running"><i class="st-dot running"></i>Running</button>
-                    <button type="button" data-state="waiting"><i class="st-dot waiting"></i>Waiting</button>
-                    <button type="button" data-state="failed"><i class="st-dot failed"></i>Failed</button>
-                  </div>
-                </div>
-                <div class="head-controls">
-                  <div class="seg sm tl-ranges" role="group" aria-label="Timeline range">
-                    <button type="button" class="tl-range active" data-range="24h">24h</button>
-                    <button type="button" class="tl-range" data-range="7d">7d</button>
-                  </div>
-                </div>
-              </div>
-              <div id="tl-body" class="tl-body"></div>
-              <div id="tl-load" class="tl-load chart-box"></div>
-              <div id="tl-tip" class="chart-tip hidden"></div>
-            </section>
+          <section class="card" data-in="now">
+            <div class="card-head"><h2>Agent processes</h2><span id="t3-meta" class="meta"></span></div>
+            <div id="agents" class="rows"></div>
+          </section>
 
-            <section class="card fill">
-              <div class="card-head">
-                <h2>T3 Code</h2>
-                <span id="t3-meta" class="meta"></span>
-              </div>
-              <div id="agents" class="list-stack scroll"></div>
-            </section>
-          </div>
+          <section class="card timeline" id="timeline" data-in="timeline">
+            <div class="card-head"><h2>Runs</h2>
+              <div class="head-controls"><div class="seg tl-ranges" role="group" aria-label="Timeline range"><button type="button" class="tl-range active" data-range="24h">24h</button><button type="button" class="tl-range" data-range="7d">7d</button></div></div>
+            </div>
+            <p id="tl-stats" class="tl-stats"></p>
+            <div class="toolbar">
+              <div class="seg" id="tl-state-filter" role="group" aria-label="Filter by state"></div>
+              <input id="tl-search" class="input grow" type="search" placeholder="Find a thread or project" aria-label="Filter timeline threads">
+            </div>
+            <div id="tl-load" class="tl-load chart-box"></div>
+            <div id="tl-body" class="tl-body"></div>
+            <div id="tl-tip" class="chart-tip hidden"></div>
+          </section>
           </div>
           <div class="fleet-slots" data-slots="agents"></div>
         </section>
 
-        <!-- MACHINE -->
         <section class="panel view-machine hidden" id="tab-machine" role="tabpanel" data-panel="machine">
           <div class="scope-view" id="sv-machine"></div>
           <div class="host-detail machine" data-host-only>
-          <section class="sensors-bar" id="sensors-strip" aria-label="Hardware sensors"></section>
-          <div class="machine-grid">
-            <div class="machine-left">
-              <article class="card">
-                <div class="card-head">
-                  <h2>GitHub runners</h2>
-                  <span id="runners-meta" class="meta"></span>
-                  <div class="head-controls">
-                    <div class="seg sm" id="runners-filter" role="group" aria-label="Filter runners">
-                      <button type="button" data-f="all" class="active">All</button>
-                      <button type="button" data-f="busy">Busy</button>
-                      <button type="button" data-f="issues">Issues</button>
-                    </div>
-                  </div>
-                </div>
-                <div id="runners-alerts"></div>
-                <div id="runners-grid" class="runners-list scroll"></div>
-              </article>
+          <section class="card" data-in="system">
+            <div class="card-head"><h2>Temperatures and power</h2></div>
+            <div id="sensors-strip" class="sensor-grid"></div>
+          </section>
 
-              <article class="card fill">
-                <div class="card-head">
-                  <h2>Processes</h2>
-                  <span id="procs-meta" class="meta"></span>
-                  <div class="head-controls">
-                    <input id="proc-search" class="input sm w-150" type="search" placeholder="Filter…" aria-label="Filter processes">
-                    <div class="seg sm" role="group" aria-label="Sort processes">
-                      <button id="tab-cpu" type="button" class="active">CPU</button>
-                      <button id="tab-mem" type="button">RAM</button>
-                    </div>
-                  </div>
-                </div>
-                <div id="procs" class="procs scroll"></div>
-              </article>
+          <section class="card" data-in="system">
+            <div class="card-head"><h2>Processes</h2><span id="procs-meta" class="meta"></span></div>
+            <div class="toolbar">
+              <input id="proc-search" class="input grow" type="search" placeholder="Find a process" aria-label="Filter processes">
+              <div class="seg" role="group" aria-label="Sort processes"><button id="tab-cpu" type="button" class="active" aria-pressed="true">CPU</button><button id="tab-mem" type="button" aria-pressed="false">RAM</button></div>
             </div>
+            <div id="procs" class="rows"></div>
+          </section>
 
-            <article class="card fill wt-card" id="worktrees-card">
-              <div class="card-head">
-                <h2>Worktrees</h2>
-                <span id="wt-meta" class="meta"></span>
-                <div class="head-controls">
-                  <input id="wt-search" class="input sm w-150" type="search" placeholder="Filter…" aria-label="Filter worktrees">
-                  <div class="seg sm" id="wt-filter" role="group" aria-label="Filter worktrees">
-                    <button type="button" data-f="all" class="active">All</button>
-                    <button type="button" data-f="active">Active</button>
-                    <button type="button" data-f="orphans">Orphans</button>
-                  </div>
-                </div>
-              </div>
-              <div id="wt-table" class="wt-table scroll"></div>
-            </article>
-          </div>
+          <section class="card" data-in="runners">
+            <div class="card-head"><h2>GitHub runners</h2><span id="runners-meta" class="meta"></span>
+              <div class="head-controls"><div class="seg" id="runners-filter" role="group" aria-label="Filter runners"><button type="button" data-f="all" class="active" aria-pressed="true">All</button><button type="button" data-f="busy" aria-pressed="false">Busy</button><button type="button" data-f="issues" aria-pressed="false">Issues</button></div></div>
+            </div>
+            <div id="runners-alerts"></div>
+            <div id="runners-grid" class="rows runners-list"></div>
+          </section>
+
+          <section class="card" id="worktrees-card" data-in="worktrees">
+            <div class="card-head"><h2>Worktrees</h2><span id="wt-meta" class="meta"></span></div>
+            <div class="toolbar">
+              <input id="wt-search" class="input grow" type="search" placeholder="Find a project, branch or port" aria-label="Filter worktrees">
+              <div class="seg" id="wt-filter" role="group" aria-label="Filter worktrees"><button type="button" data-f="all" class="active" aria-pressed="true">All</button><button type="button" data-f="active" aria-pressed="true">Active</button><button type="button" data-f="orphans" aria-pressed="false">Orphans</button></div>
+            </div>
+            <div id="wt-table"></div>
+          </section>
           </div>
           <div class="fleet-slots" data-slots="machine"></div>
         </section>
 
-        <!-- STORAGE -->
         <section class="panel view-storage hidden" id="tab-storage" role="tabpanel" data-panel="storage">
           <div class="scope-view" id="sv-storage"></div>
           <div class="host-detail storage" data-host-only>
-          <div class="storage-main">
-            <article class="card">
-              <div class="card-head">
-                <h2>Disks &amp; directories</h2>
-                <span id="storage-meta" class="meta"></span>
-                <div class="head-controls">
-                  <button id="btn-refresh-storage" class="btn ghost sm" type="button">Rescan</button>
-                </div>
+          <div class="split" data-in="disks">
+            <section class="card">
+              <div class="card-head"><h2>Disks</h2><span id="storage-meta" class="meta"></span>
+                <div class="head-controls"><button id="btn-refresh-storage" class="btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/></svg>Rescan</button></div>
               </div>
               <div id="fs-list" class="fs-list"></div>
-              <div class="sub-bar">
-                <h3>Directories</h3>
-                <div id="dir-filter" class="pill-bar"></div>
-              </div>
+              <div class="sub-bar"><h3>Largest directories</h3><div id="dir-filter" class="pill-bar" role="group" aria-label="Directory category"></div></div>
               <div id="dirs" class="dirs"></div>
-            </article>
-
-            <article class="card">
-              <div class="card-head">
-                <h2>Docker</h2>
-                <span id="docker-meta" class="meta"></span>
-                <div class="head-controls">
-                  <button id="btn-docker-prune" class="btn ghost sm hidden" type="button">Prune cache</button>
+            </section>
+            <div class="stack">
+              <section class="card">
+                <div class="card-head"><h2>Root disk</h2><span id="disk-trend-meta" class="meta"></span>
+                  <div class="head-controls"><div class="seg" id="disk-trend-range" role="group" aria-label="Disk trend range"><button type="button" data-range="24h" aria-pressed="false">24h</button><button type="button" data-range="7d" class="active" aria-pressed="true">7d</button><button type="button" data-range="30d" aria-pressed="false">30d</button></div></div>
                 </div>
-              </div>
-              <div id="docker" class="docker"></div>
-              <div id="docker-containers" class="docker-containers"></div>
-            </article>
+                <div id="disk-trend" class="chart-box"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>Drive health</h2><span id="smart-meta" class="meta"></span></div>
+                <div id="smart" class="dirs"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>Cleanup</h2></div>
+                <p class="note">Removes stale caches, temp directories and idle runner checkouts. Busy runners and Docker volumes are left alone.</p>
+                <div id="cleanup-banner" class="banner hidden" role="status"></div>
+                <div class="btns"><button id="btn-dry-cleanup" class="btn" type="button">Preview</button><button id="btn-run-cleanup" class="btn danger" type="button">Clean up</button></div>
+              </section>
+            </div>
           </div>
 
-          <div class="storage-side" id="storage-side">
-            <article class="card fill disk-trend-card">
-              <div class="card-head">
-                <h2>Root disk</h2>
-                <span id="disk-trend-meta" class="meta"></span>
-                <div class="head-controls">
-                  <div class="seg sm" id="disk-trend-range" role="group" aria-label="Disk trend range">
-                    <button type="button" data-range="24h">24h</button>
-                    <button type="button" data-range="7d" class="active">7d</button>
-                    <button type="button" data-range="30d">30d</button>
-                  </div>
-                </div>
-              </div>
-              <div id="disk-trend" class="chart-box"></div>
-            </article>
-
-            <article class="card">
-              <div class="card-head">
-                <h2>Drive health</h2>
-                <span id="smart-meta" class="meta"></span>
-              </div>
-              <div id="smart" class="smart"></div>
-            </article>
-
-            <article class="card">
-              <div class="card-head">
-                <h2>Hygiene</h2>
-                <div class="head-controls">
-                  <button id="btn-dry-cleanup" class="btn ghost sm" type="button">Preview</button>
-                  <button id="btn-run-cleanup" class="btn danger sm" type="button">Clean</button>
-                </div>
-              </div>
-              <div id="cleanup-banner" class="banner hidden"></div>
-            </article>
-          </div>
+          <section class="card" data-in="docker">
+            <div class="card-head"><h2>Docker</h2><span id="docker-meta" class="meta"></span>
+              <div class="head-controls"><button id="btn-docker-prune" class="btn hidden" type="button">Prune cache</button></div>
+            </div>
+            <div id="docker" class="docker"></div>
+            <div id="docker-containers" class="rows"></div>
+          </section>
           </div>
           <div class="fleet-slots" data-slots="storage"></div>
         </section>
       </main>
     </div>
 
-    <!-- Mobile Bottom Tab Bar -->
-    <nav class="mobile-nav" aria-label="Mobile navigation">
-      <button class="mtab" data-tab="overview"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Overview</span><i class="tdot"></i></button>
-      <button class="mtab" data-tab="ai"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg><span>AI</span><i class="tdot"></i></button>
-      <button class="mtab" data-tab="agents"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Agents</span><i class="tdot"></i></button>
-      <button class="mtab" data-tab="machine"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>Machine</span><i class="tdot"></i></button>
-      <button class="mtab" data-tab="storage"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Storage</span><i class="tdot"></i></button>
+    <nav class="mobile-nav" aria-label="Views">
+      <button class="mtab" type="button" data-tab="overview"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg><span>Overview</span><i class="tdot" aria-hidden="true"></i></button>
+      <button class="mtab" type="button" data-tab="ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg><span>AI</span><i class="tdot" aria-hidden="true"></i></button>
+      <button class="mtab" type="button" data-tab="agents"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Agents</span><i class="tdot" aria-hidden="true"></i></button>
+      <button class="mtab" type="button" data-tab="machine"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>Machine</span><i class="tdot" aria-hidden="true"></i></button>
+      <button class="mtab" type="button" data-tab="storage"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Storage</span><i class="tdot" aria-hidden="true"></i></button>
     </nav>
   </div>
+
+  <!-- PC switcher -->
+  <dialog id="scope-sheet" class="sheet" aria-labelledby="scope-sheet-title">
+    <div class="drawer-head"><h2 id="scope-sheet-title">Choose a PC</h2><button class="icon-btn" type="button" data-close-sheet aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+    <div class="scope" id="scope-strip" role="radiogroup" aria-label="Computers in scope"></div>
+  </dialog>
+
+  <!-- Phone menu -->
+  <dialog id="more-sheet" class="sheet" aria-label="More">
+    <div class="menu">
+      <button id="btn-top-cmd" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search</button>
+      <button id="btn-top-live" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><span id="more-live-text">Pause live updates</span></button>
+      <button id="btn-top-customize" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Customize</button>
+      <button id="btn-mobile-host" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Hub system details</button>
+      <button type="button" data-close-sheet><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>Close</button>
+    </div>
+  </dialog>
 
   <!-- Alerts Drawer -->
   <dialog id="alerts-sheet" class="drawer">
     <div class="drawer-head">
       <h2>Alerts</h2>
-      <div class="seg sm" id="alerts-tabs" role="tablist">
-        <button type="button" class="active" data-atab="activity">Activity</button>
-        <button type="button" data-atab="settings">Settings</button>
+      <div class="seg" id="alerts-tabs" role="group" aria-label="Alerts section">
+        <button type="button" class="active" data-atab="now" aria-pressed="true">Now</button>
+        <button type="button" data-atab="activity" aria-pressed="false">History<span id="alerts-badge" class="count hidden"></span></button>
+        <button type="button" data-atab="settings" aria-pressed="false">Settings</button>
       </div>
-      <button id="btn-alerts-close" class="icon-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      <button id="btn-alerts-close" class="icon-btn" type="button" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="drawer-body">
       <div id="push-message" class="banner hidden" role="status"></div>
 
-      <div id="alerts-pane-activity" class="drawer-pane">
+      <div id="alerts-pane-now" class="drawer-pane"><div id="issues-list"></div></div>
+
+      <div id="alerts-pane-activity" class="drawer-pane hidden">
         <div class="history-filters">
-          <input id="alerts-search" class="input sm" type="search" placeholder="Search alerts…" aria-label="Search alerts">
-          <select id="alerts-cat" class="select sm" aria-label="Category"></select>
-          <select id="alerts-time" class="select sm" aria-label="Time">
+          <input id="alerts-search" class="input" type="search" placeholder="Search alerts…" aria-label="Search alerts">
+          <select id="alerts-cat" class="select" aria-label="Category"></select>
+          <select id="alerts-time" class="select" aria-label="Time">
             <option value="0">Any time</option>
             <option value="3600000">1h</option>
             <option value="86400000">24h</option>
@@ -506,12 +364,12 @@
               <strong>Push notifications</strong>
               <p id="push-status" class="muted small"></p>
             </div>
-            <button id="btn-push-enable" class="btn primary sm hidden" type="button">Enable</button>
+            <button id="btn-push-enable" class="btn primary hidden" type="button">Enable</button>
           </div>
           <div id="push-on" class="btns wrap hidden">
-            <button id="btn-push-test" class="btn ghost sm" type="button">Test push</button>
-            <button id="btn-push-test-digest" class="btn ghost sm" type="button">Test digest</button>
-            <button id="btn-push-disable" class="btn danger sm" type="button">Disable</button>
+            <button id="btn-push-test" class="btn ghost" type="button">Test push</button>
+            <button id="btn-push-test-digest" class="btn ghost" type="button">Test digest</button>
+            <button id="btn-push-disable" class="btn danger" type="button">Disable</button>
           </div>
         </div>
 
@@ -521,13 +379,13 @@
           <div class="setting-block">
             <h3>Snooze</h3>
             <div class="snooze-row">
-              <select id="snooze-category" class="select sm" aria-label="Snooze category"></select>
-              <select id="snooze-for" class="select sm" aria-label="Snooze for">
+              <select id="snooze-category" class="select" aria-label="Snooze category"></select>
+              <select id="snooze-for" class="select" aria-label="Snooze for">
                 <option value="1h">1h</option>
                 <option value="4h">4h</option>
                 <option value="tomorrow">Tomorrow 08:00</option>
               </select>
-              <button id="btn-snooze" class="btn ghost sm" type="button">Snooze</button>
+              <button id="btn-snooze" class="btn ghost" type="button">Snooze</button>
             </div>
             <div id="snooze-active" class="snooze-active"></div>
           </div>
@@ -538,14 +396,14 @@
               <input type="checkbox" class="switch" id="quiet-enabled">
             </div>
             <div class="quiet-times">
-              <label class="field-inline"><span>From</span><input class="input sm" type="time" id="quiet-start" value="22:00"></label>
-              <label class="field-inline"><span>To</span><input class="input sm" type="time" id="quiet-end" value="07:00"></label>
+              <label class="field-inline"><span>From</span><input class="input" type="time" id="quiet-start" value="22:00"></label>
+              <label class="field-inline"><span>To</span><input class="input" type="time" id="quiet-end" value="07:00"></label>
             </div>
             <label class="setting-row">
               <span class="small">Allow critical alerts</span>
               <input type="checkbox" class="switch" id="quiet-bypass" checked>
             </label>
-            <button class="btn ghost sm" type="submit">Save quiet hours</button>
+            <button class="btn ghost" type="submit">Save quiet hours</button>
           </form>
         </div>
 
@@ -553,8 +411,8 @@
           <summary>Thresholds</summary>
           <form id="thresholds-form" class="form-grid"></form>
           <div class="btns">
-            <button id="btn-thr-save" class="btn primary sm" type="button">Save</button>
-            <button id="btn-thr-reset" class="btn ghost sm" type="button">Reset</button>
+            <button id="btn-thr-save" class="btn primary" type="button">Save</button>
+            <button id="btn-thr-reset" class="btn ghost" type="button">Reset</button>
           </div>
         </details>
       </div>
@@ -565,8 +423,8 @@
   <dialog id="customize-sheet" class="drawer">
     <div class="drawer-head">
       <h2>Customize</h2>
-      <button id="btn-customize-reset" class="btn ghost sm" type="button">Reset</button>
-      <button id="btn-customize-close" class="icon-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      <button id="btn-customize-reset" class="btn ghost" type="button">Reset</button>
+      <button id="btn-customize-close" class="icon-btn" type="button" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="drawer-body" id="customize-body"></div>
   </dialog>
@@ -575,8 +433,8 @@
   <dialog id="history-sheet" class="drawer drawer-wide">
     <div class="drawer-head">
       <h2 id="history-title">History</h2>
-      <div class="seg sm" data-ranges></div>
-      <button class="icon-btn" data-close type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      <div class="seg" data-ranges></div>
+      <button class="icon-btn" data-close type="button" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="drawer-body">
       <div class="seg" data-metrics></div>
@@ -589,7 +447,7 @@
   <dialog id="inspector-sheet" class="drawer">
     <div class="drawer-head">
       <h2 id="inspector-title">Details</h2>
-      <button id="btn-inspector-close" class="icon-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      <button id="btn-inspector-close" class="icon-btn" type="button" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="drawer-body" id="inspector-body"></div>
   </dialog>

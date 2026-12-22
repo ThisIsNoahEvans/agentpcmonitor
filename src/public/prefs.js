@@ -3,18 +3,18 @@
 const STORAGE_KEY = 'apm:prefs:v2';
 
 export const OVERVIEW_WIDGETS = [
-  { id: 'ai', label: 'AI capacity', col: 'main' },
-  { id: 'activity', label: 'System & agent activity', col: 'main' },
-  { id: 'agents', label: 'Active agents', col: 'side' },
+  { id: 'ai', label: 'AI allowance', col: 'main' },
+  { id: 'activity', label: 'Activity', col: 'main' },
+  { id: 'agents', label: 'Agent processes', col: 'side' },
   { id: 'runners', label: 'GitHub runners', col: 'side' },
-  { id: 'thermals', label: 'Thermals & power', col: 'side' },
+  { id: 'thermals', label: 'Thermals and power', col: 'side' },
   { id: 'processes', label: 'Top processes', col: 'side' },
-  { id: 'storage', label: 'Storage & Docker', col: 'side' },
+  { id: 'storage', label: 'Storage', col: 'side' },
   { id: 'usage', label: 'Usage by project', col: 'main' },
 ];
 
 export const DEFAULT_PREFS = {
-  theme: 'light',        // 'obsidian' | 'slate' | 'light' | 'system'
+  theme: 'system',       // 'obsidian' | 'slate' | 'light' | 'system'
   density: 'comfortable',   // 'comfortable' | 'compact'
   tempUnit: 'C',            // 'C' | 'F'
   limitsMode: 'left',       // 'left' (headroom) | 'used'
@@ -38,9 +38,9 @@ export const DEFAULT_PREFS = {
 };
 
 const THEME_COLORS = {
-  obsidian: '#090b0f',
-  slate: '#0b101b',
-  light: '#ffffff',
+  obsidian: '#111213',
+  slate: '#0d131c',
+  light: '#f3f4f4',
 };
 
 const listeners = new Set();
