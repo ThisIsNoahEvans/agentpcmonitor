@@ -1,133 +1,151 @@
 ---
 name: Agent PC Monitor
-description: Compare computers and inspect the selected PC.
+description: See what needs you, then act on it, from a phone or a desk.
 colors:
-  accent: '#1a4be0'
-  accent-bg: '#eaf0ff'
-  surface: '#ffffff'
-  surface-2: '#f1f4f9'
-  text: '#151921'
-  muted: '#596577'
-  line: '#dfe3e9'
-  ok: '#047454'
-  warn: '#a35205'
-  bad: '#b51d26'
+  bg: '#111213'
+  rail: '#161719'
+  surface: '#1a1b1d'
+  surface-2: '#242629'
+  hover: '#2c2f33'
+  line: '#2a2c30'
+  line-strong: '#3f4348'
+  text: '#ececec'
+  text-2: '#c6c8cb'
+  muted: '#a0a4a9'
+  faint: '#8d9197'
+  accent: '#8bb8ff'
+  on-accent: '#0e1a2e'
+  ok: '#4cc38a'
+  warn: '#f0b440'
+  bad: '#ff8078'
+  meter: '#7f9cc9'
+  track: '#33363b'
+  cpu: '#338ced'
+  mem: '#e76624'
+  gpu: '#00a888'
+  disk: '#9887ef'
 typography:
-  summary:
-    fontFamily: '"Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
-    fontSize: clamp(2.2rem, 3.4vw, 4rem)
-    fontWeight: 500
-    lineHeight: 1.15
-    letterSpacing: -.04em
   title:
     fontFamily: '"Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
-    fontSize: 1.65rem
-    fontWeight: 550
-    letterSpacing: -.035em
+    fontSize: 1.4rem
+    fontWeight: 620
+    lineHeight: 1.2
+    letterSpacing: -.015em
+  heading:
+    fontFamily: '"Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+    fontSize: 1.07rem
+    fontWeight: 620
+    lineHeight: 1.3
   body:
     fontFamily: '"Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
     fontSize: 1rem
     fontWeight: 400
-    lineHeight: 1.35
-  meter:
+    lineHeight: 1.45
+  small:
+    fontFamily: '"Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+    fontSize: .84rem
+    fontWeight: 400
+  code:
     fontFamily: '"Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace'
-    fontSize: .94rem
-    fontWeight: 500
+    fontSize: .92em
+    fontWeight: 400
 rounded:
-  radius: 7px
-  radius-sm: 5px
+  radius: 12px
+  radius-sm: 8px
+  segment: 6px
+  pill: 99px
 spacing:
-  gap: 12px
-  pad: 14px
+  gap: 16px
+  pad: 18px
+  gutter: 28px
 components:
   button:
     rounded: '{rounded.radius-sm}'
     textColor: '{colors.text}'
-    padding: 6px 12px
     backgroundColor: '{colors.surface-2}'
+    height: 32px
   primary:
     rounded: '{rounded.radius-sm}'
-    textColor: '{colors.surface}'
-    padding: 6px 12px
+    textColor: '{colors.on-accent}'
     backgroundColor: '{colors.accent}'
-  ghost:
+    height: 32px
+  tab:
     rounded: '{rounded.radius-sm}'
     textColor: '{colors.text}'
-    padding: 6px 12px
-  danger:
-    rounded: '{rounded.radius-sm}'
-    textColor: '{colors.bad}'
-    padding: 6px 12px
-  tab:
-    backgroundColor: '{colors.accent-bg}'
-    textColor: '{colors.accent}'
-    padding: 8px 9px
-  switch:
-    width: 34px
-    height: 20px
+    height: 36px
+  scope-switch:
+    rounded: '{rounded.pill}'
+    backgroundColor: '{colors.surface-2}'
   card:
     rounded: '{rounded.radius}'
     padding: '{spacing.pad}'
     backgroundColor: '{colors.surface}'
-  row:
-    backgroundColor: '{colors.accent-bg}'
-    padding: 12px 18px
 ---
 # Design System: Agent PC Monitor
 
+The values above are Obsidian. `src/public/style.css` is the source for all three themes (Obsidian, Slate, Light).
+
 ## Overview
-**Creative North Star: "The status board"**
 
-Choose the scope first, then read totals across the top and scan down each resource column. All PCs is the default board, and selecting a row drills into that PC in the same view.
+People open this on a phone to ask "does anything need me?" and on a desktop to work out why. Every screen answers the first question before the second. Problems come first, then current state, then detail behind a tap.
 
-White space separates the three levels. Fine rules keep neighbouring readings aligned as numbers change.
+**One page, one scroll.** Each view scrolls as a page. Panels take their natural height. Never squeeze panels into the viewport or give them their own vertical scroll: that is what made cards draw over each other (#79).
 
-**Key Characteristics**
-- Aligned percentages
-- Blue selection stripe
-- Text beside status dots
+**Sections instead of stacks.** A view with several jobs is split into named sections, and one shows at a time. The section is in the URL.
 
 ## Colors
-### Primary
-Signal blue marks focus, active navigation and ordinary resource use. Pale blue connects the selection to the active tab.
 
-### Secondary
-Green marks online PCs and running threads. Amber flags waiting threads and high use. Red marks offline PCs and critical use.
+Surfaces are neutral greys. Colour carries meaning, so most of the screen has none.
 
-**The Pressure Rule.** Fleet meters turn amber at 85% and red at 95% after rounding.
-
-### Neutral
-Ink identifies hosts against white. Slate labels units and supporting details. Use theme variables so Slate and Obsidian retain their own contrast.
+- **Accent blue** marks focus, links and where you are.
+- **Meters** use a quiet blue (`meter`). They turn amber and red only at the limits (fleet: 85% and 95% after rounding). A healthy page shows no amber or red.
+- **Green, amber and red** mean online or running, waiting or high, and failed, offline or critical. A word always goes with the colour.
+- **CPU, RAM, GPU and disk** each have one series colour, used in charts only. The set was checked for colour-blind separation and contrast on every theme.
 
 ## Typography
-Mona Sans carries tabular totals, hostnames and labels. Geist Mono aligns meter percentages. The selected hostname steps down to 1.35rem on narrow rows.
+
+Mona Sans throughout. Geist Mono is for code, paths, devices and keys. Use tabular digits only in columns that must line up, because they also bring slashed zeros. Sentence case everywhere, with no all-caps labels. Body text is 15px, and phone inputs are 16px so iOS does not zoom.
 
 ## Layout
-The scope selector sits in the rail above the view tabs: All PCs, then each PC with a status dot and a short status (“2 waiting”, “Offline”). The selected scope carries the blue selection stripe. The topbar title reads “View · Scope”, with an “← All PCs” button whenever a single PC is selected. Below 760px the selector becomes a horizontal chip strip under the title.
 
-Each view stacks the scope content, the hub's detailed panels (only when the hub is in scope) and the feature slots. At desktop widths the 204px rail sits beside six comparison columns. Gaps narrow at 1050px. At 850px each PC gets three labelled meters across one line and threads above system details in the inspector. At 760px navigation moves to the bottom.
+| Width | Navigation | Content |
+|---|---|---|
+| 1100px and up | 236px rail with view and PC lists | Surface panels, two columns where useful |
+| 760 to 1099px | Icon rail, PC menu in the header | Surface panels, mostly one column |
+| Below 760px | Bottom bar, PC menu in the header | No boxes: sections separated by space and hairlines |
+
+The header holds the view name, the PC in scope, the issue bell and a menu. Sections sit below it and scroll sideways when they do not fit. The page itself never scrolls sideways, down to 320px.
+
+On phones, `table.data` rows become a title with labelled values. Set `data-label` on each cell.
 
 ## Elevation & Depth
-Rows sit flat. A 3px inset stripe marks selection. Reserve the theme shadow for overlays.
+
+Flat. Panels differ from the page by tone, and by a hairline in Light. Only sheets, drawers and tooltips cast a shadow. Do not nest cards.
 
 ## Shapes
-Square meter ends and straight dividers aid comparison. Controls and local panels use small rounded corners.
+
+Panels 12px, controls 8px, segments 6px, pills for the PC menu and filters. Meters have square ends, so their length reads exactly.
 
 ## Components
-- **PC rows** use the whole width as a button. Hover shades the row grey. Selection persists in blue. Pair each 4px meter with a percentage.
-- **Navigation and actions** share a 2px blue focus outline with a 2px offset. Use grey for routine actions, blue for primary actions and red for destructive actions. Disabled buttons retain 45% opacity.
-- **Preferences** use a sliding white thumb on a grey or blue track.
-- **Scope options** are radio buttons with roving focus: arrow keys, Home and End. Status uses a coloured dot beside text.
-- **Attention rows** start with a severity dot and name the PC (“macbook: disk 88%”). Each row opens that PC in the view it concerns.
-- **Thread states:** Failed in red, Waiting in amber, Running in green, always spelled out.
+
+- **Rows** are the main unit: a name, one quiet line of context, a value or state on the right. A row that opens something is a real button or has `role="button"` and answers Enter and Space.
+- **Inspector** opens from the right on a desktop and from the bottom on a phone. It holds the detail that does not fit a row.
+- **Segments** switch between a few views of the same data. Use a select above four options.
+- **Issue bell** counts current problems and lists them, each linked to the place that explains it.
+- **Timeline** shows one lane per thread, newest first. Tap a lane for its runs.
+- **Touch targets** are 44px on phones.
+- **Motion** is short and only confirms a change. It is off under reduced motion.
 
 ## Do's and Don'ts
-### Do:
-- **Do** show an em dash for missing measurements and 0% for measured zero.
-- **Do** label stale details “Last known system”.
-- **Do** write “Not reported by <platform>” for signals a PC did not send.
 
-### Don't:
-- **Don't** expose local actions on remote PCs. Hub panels are hidden and `inert` outside the hub's scope.
-- **Don't** show hub-only readings (history, sensors, runners) under All PCs or another PC.
-- **Don't** rely on colour alone to convey availability.
+### Do
+
+- Show a dash for a missing measurement and 0% for a measured zero.
+- Say why something is missing: "Not reported by Windows", "Last known", "The first check is still running".
+- Keep focus and scroll position when live data re-renders.
+
+### Don't
+
+- Don't show hub panels or actions outside the hub's scope. They are hidden and `inert`.
+- Don't rely on colour alone.
+- Don't add a coloured stripe, glow or gradient to draw attention. Move the item up instead.

@@ -16,7 +16,13 @@ Every view (Overview, Agents, AI, Machine, Storage) is scoped by one global sele
 
 Which signals each OS reports is decided by the collectors (#54/#55). The dashboard never infers a value that was not sent.
 
+## Sections
+
+Agents, AI, Machine and Storage are split into named sections (for example Machine: System, Runners, Worktrees, Services, History). One section shows at a time and is part of the URL (`#machine/local/runners`). Sections that do not apply to the current scope are left out. A dot marks a section that contains a current problem.
+
+The bell in the header lists every current problem in the scope and opens the section that explains it.
+
 ## Feature slots
 
-Optional fleet features (`history`, `agents`, `analytics`, `health`, `management`) ship as `src/public/fleet-NAME.js` ES modules that export `render(root, { snapshot, pcs, scope, view, selectPC })`. The shell gives each feature a stable root per view, below the scope content. `pcs` is already filtered to the scope, and `scope` is `'all'` or a PC id. A module that is missing or throws affects only its own root.
+Optional fleet features (`history`, `agents`, `analytics`, `health`, `management`) ship as `src/public/fleet-NAME.js` ES modules that export `render(root, { snapshot, pcs, scope, view, selectPC })`. The shell gives each feature a stable root per view and assigns it to a section. `pcs` is already filtered to the scope, and `scope` is `'all'` or a PC id. A module that is missing or throws affects only its own root.
 

@@ -1,295 +1,455 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-14T23:56:29.015849+00:00",
+  "generatedAt": "2026-12-22T01:55:02.317744+00:00",
   "title": "Design System: Agent PC Monitor",
   "extensions": {
     "colorMeta": {
-      "accent": {
-        "role": "primary",
-        "displayName": "Signal blue",
-        "canonical": "#1a4be0",
+      "bg": {
+        "role": "neutral",
+        "displayName": "Page",
+        "canonical": "#111213",
         "tonalRamp": [
-          "oklch(15% 0.069 264)",
-          "oklch(27% 0.15 264)",
-          "oklch(39% 0.207 264)",
-          "oklch(51% 0.23 264)",
-          "oklch(63% 0.209 264)",
-          "oklch(75% 0.15 264)",
-          "oklch(87% 0.081 264)",
-          "oklch(95% 0.032 264)"
+          "oklch(15% 0.001 248)",
+          "oklch(27% 0.001 248)",
+          "oklch(39% 0.002 248)",
+          "oklch(51% 0.002 248)",
+          "oklch(63% 0.003 248)",
+          "oklch(75% 0.002 248)",
+          "oklch(87% 0.002 248)",
+          "oklch(95% 0.001 248)"
         ]
       },
-      "accent-bg": {
-        "role": "primary",
-        "displayName": "Selection blue",
-        "canonical": "#eaf0ff",
+      "rail": {
+        "role": "neutral",
+        "displayName": "Rail",
+        "canonical": "#161719",
         "tonalRamp": [
-          "oklch(15% 0.069 264)",
-          "oklch(27% 0.15 264)",
-          "oklch(39% 0.207 264)",
-          "oklch(51% 0.23 264)",
-          "oklch(63% 0.209 264)",
-          "oklch(75% 0.15 264)",
-          "oklch(87% 0.081 264)",
-          "oklch(95% 0.032 264)"
+          "oklch(15% 0.001 264)",
+          "oklch(27% 0.002 264)",
+          "oklch(39% 0.003 264)",
+          "oklch(51% 0.004 264)",
+          "oklch(63% 0.004 264)",
+          "oklch(75% 0.004 264)",
+          "oklch(87% 0.003 264)",
+          "oklch(95% 0.002 264)"
         ]
       },
       "surface": {
         "role": "neutral",
-        "displayName": "White",
-        "canonical": "#ffffff",
+        "displayName": "Panel",
+        "canonical": "#1a1b1d",
         "tonalRamp": [
-          "oklch(15% 0.0 0)",
-          "oklch(27% 0.0 0)",
-          "oklch(39% 0.0 0)",
-          "oklch(51% 0 0)",
-          "oklch(63% 0.0 0)",
-          "oklch(75% 0.0 0)",
-          "oklch(87% 0.0 0)",
-          "oklch(95% 0.0 0)"
+          "oklch(15% 0.001 264)",
+          "oklch(27% 0.002 264)",
+          "oklch(39% 0.003 264)",
+          "oklch(51% 0.003 264)",
+          "oklch(63% 0.004 264)",
+          "oklch(75% 0.003 264)",
+          "oklch(87% 0.003 264)",
+          "oklch(95% 0.002 264)"
         ]
       },
       "surface-2": {
         "role": "neutral",
-        "displayName": "Control grey",
-        "canonical": "#f1f4f9",
+        "displayName": "Control",
+        "canonical": "#242629",
         "tonalRamp": [
-          "oklch(15% 0.008 257)",
-          "oklch(27% 0.017 257)",
-          "oklch(39% 0.023 257)",
-          "oklch(51% 0.026 257)",
-          "oklch(63% 0.024 257)",
-          "oklch(75% 0.017 257)",
-          "oklch(87% 0.009 257)",
-          "oklch(95% 0.004 257)"
+          "oklch(15% 0.002 258)",
+          "oklch(27% 0.003 258)",
+          "oklch(39% 0.004 258)",
+          "oklch(51% 0.005 258)",
+          "oklch(63% 0.006 258)",
+          "oklch(75% 0.005 258)",
+          "oklch(87% 0.004 258)",
+          "oklch(95% 0.003 258)"
         ]
       },
-      "text": {
+      "hover": {
         "role": "neutral",
-        "displayName": "Ink",
-        "canonical": "#151921",
+        "displayName": "Hover",
+        "canonical": "#2c2f33",
         "tonalRamp": [
-          "oklch(15% 0.011 256)",
-          "oklch(27% 0.023 256)",
-          "oklch(39% 0.032 256)",
-          "oklch(51% 0.035 256)",
-          "oklch(63% 0.032 256)",
-          "oklch(75% 0.023 256)",
-          "oklch(87% 0.012 256)",
+          "oklch(15% 0.003 256)",
+          "oklch(27% 0.004 256)",
+          "oklch(39% 0.005 256)",
+          "oklch(51% 0.007 256)",
+          "oklch(63% 0.008 256)",
+          "oklch(75% 0.007 256)",
+          "oklch(87% 0.005 256)",
           "oklch(95% 0.005 256)"
-        ]
-      },
-      "muted": {
-        "role": "neutral",
-        "displayName": "Slate",
-        "canonical": "#596577",
-        "tonalRamp": [
-          "oklch(15% 0.012 256)",
-          "oklch(27% 0.026 256)",
-          "oklch(39% 0.036 256)",
-          "oklch(51% 0.04 256)",
-          "oklch(63% 0.036 256)",
-          "oklch(75% 0.026 256)",
-          "oklch(87% 0.014 256)",
-          "oklch(95% 0.006 256)"
         ]
       },
       "line": {
         "role": "neutral",
-        "displayName": "Divider",
-        "canonical": "#dfe3e9",
+        "displayName": "Hairline",
+        "canonical": "#2a2c30",
         "tonalRamp": [
-          "oklch(15% 0.007 256)",
-          "oklch(27% 0.016 256)",
-          "oklch(39% 0.023 256)",
-          "oklch(51% 0.025 256)",
-          "oklch(63% 0.023 256)",
-          "oklch(75% 0.016 256)",
-          "oklch(87% 0.009 256)",
-          "oklch(95% 0.004 256)"
+          "oklch(15% 0.002 264)",
+          "oklch(27% 0.004 264)",
+          "oklch(39% 0.005 264)",
+          "oklch(51% 0.006 264)",
+          "oklch(63% 0.008 264)",
+          "oklch(75% 0.006 264)",
+          "oklch(87% 0.005 264)",
+          "oklch(95% 0.004 264)"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Input border",
+        "canonical": "#3f4348",
+        "tonalRamp": [
+          "oklch(15% 0.003 254)",
+          "oklch(27% 0.005 254)",
+          "oklch(39% 0.007 254)",
+          "oklch(51% 0.008 254)",
+          "oklch(63% 0.010 254)",
+          "oklch(75% 0.008 254)",
+          "oklch(87% 0.007 254)",
+          "oklch(95% 0.005 254)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#ececec",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(27% 0.000 90)",
+          "oklch(39% 0.000 90)",
+          "oklch(51% 0.000 90)",
+          "oklch(63% 0.000 90)",
+          "oklch(75% 0.000 90)",
+          "oklch(87% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Secondary text",
+        "canonical": "#c6c8cb",
+        "tonalRamp": [
+          "oklch(15% 0.001 258)",
+          "oklch(27% 0.002 258)",
+          "oklch(39% 0.003 258)",
+          "oklch(51% 0.004 258)",
+          "oklch(63% 0.005 258)",
+          "oklch(75% 0.004 258)",
+          "oklch(87% 0.003 258)",
+          "oklch(95% 0.003 258)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted text",
+        "canonical": "#a0a4a9",
+        "tonalRamp": [
+          "oklch(15% 0.003 254)",
+          "oklch(27% 0.004 254)",
+          "oklch(39% 0.006 254)",
+          "oklch(51% 0.007 254)",
+          "oklch(63% 0.009 254)",
+          "oklch(75% 0.007 254)",
+          "oklch(87% 0.006 254)",
+          "oklch(95% 0.005 254)"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint text",
+        "canonical": "#8d9197",
+        "tonalRamp": [
+          "oklch(15% 0.003 258)",
+          "oklch(27% 0.005 258)",
+          "oklch(39% 0.007 258)",
+          "oklch(51% 0.008 258)",
+          "oklch(63% 0.010 258)",
+          "oklch(75% 0.008 258)",
+          "oklch(87% 0.007 258)",
+          "oklch(95% 0.005 258)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent blue",
+        "canonical": "#8bb8ff",
+        "tonalRamp": [
+          "oklch(15% 0.036 259)",
+          "oklch(27% 0.055 259)",
+          "oklch(39% 0.074 259)",
+          "oklch(51% 0.094 259)",
+          "oklch(63% 0.113 259)",
+          "oklch(75% 0.094 259)",
+          "oklch(87% 0.074 259)",
+          "oklch(95% 0.061 259)"
+        ]
+      },
+      "on-accent": {
+        "role": "primary",
+        "displayName": "Text on accent",
+        "canonical": "#0e1a2e",
+        "tonalRamp": [
+          "oklch(15% 0.014 260)",
+          "oklch(27% 0.021 260)",
+          "oklch(39% 0.028 260)",
+          "oklch(51% 0.036 260)",
+          "oklch(63% 0.043 260)",
+          "oklch(75% 0.036 260)",
+          "oklch(87% 0.028 260)",
+          "oklch(95% 0.023 260)"
         ]
       },
       "ok": {
         "role": "secondary",
         "displayName": "Online green",
-        "canonical": "#047454",
+        "canonical": "#4cc38a",
         "tonalRamp": [
-          "oklch(15% 0.039 162)",
-          "oklch(27% 0.085 162)",
-          "oklch(39% 0.117 162)",
-          "oklch(51% 0.13 162)",
-          "oklch(63% 0.118 162)",
-          "oklch(75% 0.085 162)",
-          "oklch(87% 0.045 162)",
-          "oklch(95% 0.018 162)"
+          "oklch(15% 0.043 159)",
+          "oklch(27% 0.066 159)",
+          "oklch(39% 0.089 159)",
+          "oklch(51% 0.113 159)",
+          "oklch(63% 0.136 159)",
+          "oklch(75% 0.113 159)",
+          "oklch(87% 0.089 159)",
+          "oklch(95% 0.074 159)"
         ]
       },
       "warn": {
         "role": "secondary",
         "displayName": "Warning amber",
-        "canonical": "#a35205",
+        "canonical": "#f0b440",
         "tonalRamp": [
-          "oklch(15% 0.042 56)",
-          "oklch(27% 0.091 56)",
-          "oklch(39% 0.126 56)",
-          "oklch(51% 0.14 56)",
-          "oklch(63% 0.127 56)",
-          "oklch(75% 0.091 56)",
-          "oklch(87% 0.049 56)",
-          "oklch(95% 0.02 56)"
+          "oklch(15% 0.045 80)",
+          "oklch(27% 0.070 80)",
+          "oklch(39% 0.095 80)",
+          "oklch(51% 0.120 80)",
+          "oklch(63% 0.145 80)",
+          "oklch(75% 0.120 80)",
+          "oklch(87% 0.095 80)",
+          "oklch(95% 0.079 80)"
         ]
       },
       "bad": {
         "role": "secondary",
         "displayName": "Critical red",
-        "canonical": "#b51d26",
+        "canonical": "#ff8078",
         "tonalRamp": [
-          "oklch(15% 0.057 25)",
-          "oklch(27% 0.124 25)",
-          "oklch(39% 0.171 25)",
-          "oklch(51% 0.19 25)",
-          "oklch(63% 0.173 25)",
-          "oklch(75% 0.124 25)",
-          "oklch(87% 0.066 25)",
-          "oklch(95% 0.027 25)"
+          "oklch(15% 0.049 25)",
+          "oklch(27% 0.076 25)",
+          "oklch(39% 0.103 25)",
+          "oklch(51% 0.129 25)",
+          "oklch(63% 0.156 25)",
+          "oklch(75% 0.129 25)",
+          "oklch(87% 0.103 25)",
+          "oklch(95% 0.085 25)"
+        ]
+      },
+      "meter": {
+        "role": "tertiary",
+        "displayName": "Meter blue",
+        "canonical": "#7f9cc9",
+        "tonalRamp": [
+          "oklch(15% 0.023 259)",
+          "oklch(27% 0.036 259)",
+          "oklch(39% 0.049 259)",
+          "oklch(51% 0.062 259)",
+          "oklch(63% 0.074 259)",
+          "oklch(75% 0.062 259)",
+          "oklch(87% 0.049 259)",
+          "oklch(95% 0.040 259)"
+        ]
+      },
+      "track": {
+        "role": "neutral",
+        "displayName": "Meter track",
+        "canonical": "#33363b",
+        "tonalRamp": [
+          "oklch(15% 0.003 261)",
+          "oklch(27% 0.005 261)",
+          "oklch(39% 0.006 261)",
+          "oklch(51% 0.008 261)",
+          "oklch(63% 0.010 261)",
+          "oklch(75% 0.008 261)",
+          "oklch(87% 0.006 261)",
+          "oklch(95% 0.005 261)"
+        ]
+      },
+      "cpu": {
+        "role": "tertiary",
+        "displayName": "CPU series",
+        "canonical": "#338ced",
+        "tonalRamp": [
+          "oklch(15% 0.053 254)",
+          "oklch(27% 0.081 254)",
+          "oklch(39% 0.110 254)",
+          "oklch(51% 0.139 254)",
+          "oklch(63% 0.168 254)",
+          "oklch(75% 0.139 254)",
+          "oklch(87% 0.110 254)",
+          "oklch(95% 0.091 254)"
+        ]
+      },
+      "mem": {
+        "role": "tertiary",
+        "displayName": "RAM series",
+        "canonical": "#e76624",
+        "tonalRamp": [
+          "oklch(15% 0.055 44)",
+          "oklch(27% 0.086 44)",
+          "oklch(39% 0.116 44)",
+          "oklch(51% 0.146 44)",
+          "oklch(63% 0.177 44)",
+          "oklch(75% 0.146 44)",
+          "oklch(87% 0.116 44)",
+          "oklch(95% 0.096 44)"
+        ]
+      },
+      "gpu": {
+        "role": "tertiary",
+        "displayName": "GPU series",
+        "canonical": "#00a888",
+        "tonalRamp": [
+          "oklch(15% 0.039 173)",
+          "oklch(27% 0.061 173)",
+          "oklch(39% 0.082 173)",
+          "oklch(51% 0.104 173)",
+          "oklch(63% 0.126 173)",
+          "oklch(75% 0.104 173)",
+          "oklch(87% 0.082 173)",
+          "oklch(95% 0.068 173)"
+        ]
+      },
+      "disk": {
+        "role": "tertiary",
+        "displayName": "Disk series",
+        "canonical": "#9887ef",
+        "tonalRamp": [
+          "oklch(15% 0.047 289)",
+          "oklch(27% 0.073 289)",
+          "oklch(39% 0.099 289)",
+          "oklch(51% 0.124 289)",
+          "oklch(63% 0.150 289)",
+          "oklch(75% 0.124 289)",
+          "oklch(87% 0.099 289)",
+          "oklch(95% 0.081 289)"
         ]
       }
     },
     "typographyMeta": {
-      "summary": {
-        "displayName": "Summary",
-        "purpose": "Fleet totals"
-      },
       "title": {
         "displayName": "Title",
-        "purpose": "Selected hostname"
+        "purpose": "View name"
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Section and panel names"
       },
       "body": {
         "displayName": "Body",
-        "purpose": "Labels and lists"
+        "purpose": "Rows and values"
       },
-      "meter": {
-        "displayName": "Meter",
-        "purpose": "Resource percentages"
+      "small": {
+        "displayName": "Small",
+        "purpose": "Context lines"
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Paths, devices and keys"
       }
     },
     "shadows": [
       {
         "name": "overlay",
-        "value": "0 12px 32px rgba(15, 23, 42, 0.14)",
-        "purpose": "Floating controls"
+        "value": "0 16px 40px rgba(0, 0, 0, 0.45)",
+        "purpose": "Sheets, drawers and tooltips"
       }
     ],
-    "motion": [
-      {
-        "name": "meter",
-        "value": "width .35s ease-out",
-        "purpose": "Update readings when motion is allowed"
-      }
-    ],
+    "motion": [],
     "breakpoints": [
       {
-        "name": "narrow-columns",
-        "value": "1050px"
-      },
-      {
-        "name": "stacked-pcs",
-        "value": "850px"
+        "name": "icon-rail",
+        "value": "1100px"
       },
       {
         "name": "bottom-nav",
         "value": "760px"
+      },
+      {
+        "name": "smallest-phones",
+        "value": "360px"
       }
     ]
   },
   "components": [
     {
-      "name": "Open overview button",
+      "name": "Button",
       "kind": "button",
       "refersTo": "button",
-      "description": "Local action",
-      "html": "<button class=\"ds-button\">Open overview</button>",
-      "css": ".ds-button{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:var(--surface-2,#f1f4f9);color:var(--text,#151921);}.ds-button:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-button:disabled{opacity:.45}.ds-button:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-button:active{transform:translateY(1px)}}"
+      "description": "Routine action",
+      "html": "<button class=\"ds-button\">Rescan</button>",
+      "css": ".ds-button{font:550 15px \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;min-height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--surface-2,#242629);color:var(--text,#ececec)}.ds-button:hover{background:var(--hover,#2c2f33)}.ds-button:focus-visible{outline:2px solid var(--accent,#8bb8ff);outline-offset:2px}"
     },
     {
-      "name": "Save button",
+      "name": "Primary button",
       "kind": "button",
       "refersTo": "primary",
-      "description": "Local action",
+      "description": "Main action in a dialog",
       "html": "<button class=\"ds-primary\">Save</button>",
-      "css": ".ds-primary{font:650 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:var(--accent,#1a4be0);color:var(--surface,#ffffff);}.ds-primary:hover:not(:disabled){filter:brightness(1.08)}.ds-primary:disabled{opacity:.45}.ds-primary:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-primary:active{transform:translateY(1px)}}"
+      "css": ".ds-primary{font:550 15px \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;min-height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--accent,#8bb8ff);color:var(--on-accent,#0e1a2e)}.ds-primary:focus-visible{outline:2px solid var(--accent,#8bb8ff);outline-offset:2px}"
     },
     {
-      "name": "Cancel button",
-      "kind": "button",
-      "refersTo": "ghost",
-      "description": "Local action",
-      "html": "<button class=\"ds-ghost\">Cancel</button>",
-      "css": ".ds-ghost{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:transparent;color:var(--text,#151921);}.ds-ghost:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-ghost:disabled{opacity:.45}.ds-ghost:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-ghost:active{transform:translateY(1px)}}"
-    },
-    {
-      "name": "Remove button",
-      "kind": "button",
-      "refersTo": "danger",
-      "description": "Local action",
-      "html": "<button class=\"ds-danger\">Remove</button>",
-      "css": ".ds-danger{font:550 .8rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--line,#dfe3e9);background:rgba(220,38,38,.11);color:var(--bad,#b51d26);}.ds-danger:hover:not(:disabled){background:var(--surface-hover,#e7ecf4)}.ds-danger:disabled{opacity:.45}.ds-danger:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-danger:active{transform:translateY(1px)}}"
-    },
-    {
-      "name": "Selected tab",
+      "name": "Selected view",
       "kind": "nav",
       "refersTo": "tab",
-      "description": "Fleet navigation",
-      "html": "<button class=\"ds-tab\" aria-current=\"page\">All PCs</button>",
-      "css": ".ds-tab{font:600 .88rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:8px 9px;min-height:42px;border:none;border-radius:5px;background:var(--accent-bg,#eaf0ff);color:var(--accent,#1a4be0);}.ds-tab:hover{cursor:pointer}.ds-tab:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-tab:active{transform:translateY(1px)}}"
+      "description": "Rail navigation",
+      "html": "<button class=\"ds-tab\" aria-current=\"page\">Machine</button>",
+      "css": ".ds-tab{font:600 15px \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;min-height:36px;padding:5px 10px;border:0;border-radius:8px;background:color-mix(in srgb,var(--accent,#8bb8ff) 15%,transparent);color:var(--text,#ececec)}.ds-tab:focus-visible{outline:2px solid var(--accent,#8bb8ff);outline-offset:2px}"
     },
     {
-      "name": "Switch",
-      "kind": "input",
-      "refersTo": "switch",
-      "description": "Toggle a preference",
-      "html": "<input class=\"ds-switch\" type=\"checkbox\" checked aria-label=\"Alerts\">",
-      "css": ".ds-switch{appearance:none;width:34px;height:20px;border-radius:99px;background:var(--muted,#596577);}.ds-switch:checked{background:var(--accent,#1a4be0);}.ds-switch:after{content:\"\";display:block;margin:2px;width:16px;height:16px;border-radius:50%;background:white}.ds-switch:checked:after{transform:translateX(14px)}.ds-switch:hover{cursor:pointer}.ds-switch:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-switch:active{transform:translateY(1px)}}"
+      "name": "PC menu",
+      "kind": "button",
+      "refersTo": "scope-switch",
+      "description": "Choose the PC in scope",
+      "html": "<button class=\"ds-scope\"><i></i>All PCs</button>",
+      "css": ".ds-scope{display:flex;align-items:center;gap:8px;font:550 15px \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;min-height:36px;padding:0 12px;border:0;border-radius:99px;background:var(--surface-2,#242629);color:var(--text,#ececec)}.ds-scope i{width:8px;height:8px;border-radius:50%;background:var(--ok,#4cc38a)}.ds-scope:focus-visible{outline:2px solid var(--accent,#8bb8ff);outline-offset:2px}"
     },
     {
-      "name": "Local panel",
+      "name": "Panel",
       "kind": "card",
       "refersTo": "card",
-      "description": "Local metrics",
-      "html": "<section class=\"ds-card\">Storage</section>",
-      "css": ".ds-card{background:var(--surface,#ffffff);color:var(--text,#151921);border:1px solid var(--line,#dfe3e9);border-radius:7px;padding:14px;font:600 1rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif}"
-    },
-    {
-      "name": "Selected computer",
-      "kind": "button",
-      "refersTo": "row",
-      "description": "Inspect one PC",
-      "html": "<button class=\"ds-row\" aria-pressed=\"true\"><strong>ubuntu-pc</strong><span>Online</span><b>CPU 42%</b></button>",
-      "css": ".ds-row{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:84px;border:0;border-top:1px solid var(--line,#dfe3e9);font:1rem \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;padding:12px 18px;color:var(--text,#151921);background:var(--accent-bg,#eaf0ff);box-shadow:inset 3px 0 var(--accent,#1a4be0);}.ds-row:hover{cursor:pointer}.ds-row span{color:var(--ok,#047454);}.ds-row b{font:500 .94rem \"Geist Mono\", ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, monospace;}.ds-row b:after{content:\"\";display:block;height:4px;margin-top:7px;background:linear-gradient(to right,var(--accent,#1a4be0) 42%,rgba(15,23,42,.18) 42%);}.ds-row:focus-visible{outline:2px solid var(--accent,#1a4be0);outline-offset:2px}@media(prefers-reduced-motion:no-preference){.ds-row:active{transform:translateY(1px)}}"
+      "description": "One section of a view",
+      "html": "<section class=\"ds-card\">Processes</section>",
+      "css": ".ds-card{padding:18px;border-radius:12px;background:var(--surface,#1a1b1d);color:var(--text,#ececec);font:620 16px \"Mona Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif}"
     }
   ],
   "narrative": {
-    "northStar": "The status board",
-    "overview": "Read totals across the top, then scan down each resource column. The selected row appears above its threads and system readings.\n\nWhite space separates the three levels. Fine rules keep neighbouring readings aligned as numbers change.",
+    "northStar": "What needs me, then why",
+    "overview": "Problems come first, then current state, then detail behind a tap. Each view scrolls as one page and is split into named sections.",
     "keyCharacteristics": [
-      "Aligned percentages",
-      "Blue selection stripe",
-      "Text beside status dots"
+      "One page, one scroll",
+      "Named sections in the URL",
+      "Colour only where it means something"
     ],
     "rules": [
       {
         "name": "The Pressure Rule",
         "body": "Fleet meters turn amber at 85% and red at 95% after rounding.",
         "section": "colors"
+      },
+      {
+        "name": "The Natural Height Rule",
+        "body": "Panels are never squeezed to the viewport and never scroll vertically inside the page.",
+        "section": "layout"
       }
     ],
     "dos": [
-      "Do show an em dash for missing measurements and 0% for measured zero.",
-      "Do label stale details “Last known system”."
+      "Do show a dash for missing measurements and 0% for measured zero.",
+      "Do say why a reading is missing."
     ],
     "donts": [
-      "Don't expose local actions on remote PCs.",
-      "Don't rely on colour alone to convey availability."
+      "Don't expose hub actions outside the hub's scope.",
+      "Don't rely on colour alone.",
+      "Don't nest cards."
     ]
   }
 }
