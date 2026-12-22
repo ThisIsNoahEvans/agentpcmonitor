@@ -71,7 +71,7 @@ class Element {
   }
 }
 
-test('Overview and Machine show fleet data or just the selected PC and hide unrelated views', (t) => {
+test('Machine shows fleet data or just the selected PC and hide unrelated views', (t) => {
   globalThis.document = { createElement: (tag) => new Element(tag) };
   t.after(() => { delete globalThis.document; });
   const root = new Element('div');
@@ -83,7 +83,7 @@ test('Overview and Machine show fleet data or just the selected PC and hide unre
   ] } } };
   const selected = [];
   const selectPC = (id) => selected.push(id);
-  render(root, { snapshot, pcs, scope: 'all', view: 'overview', selectPC });
+  render(root, { snapshot, pcs, scope: 'all', view: 'machine', selectPC });
   assert.match(root.text, /Host.*No sustained disk growth.*<Remote>.*Unreachable.*Top match/);
   root.find('button').listeners.click();
   assert.deepEqual(selected, ['Host']);
@@ -92,6 +92,7 @@ test('Overview and Machine show fleet data or just the selected PC and hide unre
   assert.match(root.text, /<Remote>.*Unreachable.*Unavailable for this workload/);
   assert.doesNotMatch(root.text, /Host/);
 
-  render(root, { snapshot, pcs, scope: 'all', view: 'storage', selectPC });
+  // The computers board already carries these traces on Overview.
+  render(root, { snapshot, pcs, scope: 'all', view: 'overview', selectPC });
   assert.equal(root.text.trim(), '');
 });
