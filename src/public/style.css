@@ -1625,7 +1625,8 @@ input.switch:checked::after { transform: translateX(14px); }
   .ov-col > #w-activity .chart-box { flex: none; height: 220px; }
   .ov-col > #w-agents .scroll { flex: none; max-height: 280px; }
   .limits-compact { grid-template-columns: minmax(0, 1fr); }
-  .ai, .storage, .machine-grid, .agents-split { grid-template-columns: minmax(0, 1fr); height: auto; }
+  /* flex: none — a zero flex-basis in an auto-height column collapses these grids and their cards overlap. */
+  .ai, .storage, .machine-grid, .agents-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; flex: none; }
   .machine, .agents-tab { height: auto; }
   .machine-left > .card:first-child { max-height: none; }
   .machine-left > .card.fill { flex: none; }
