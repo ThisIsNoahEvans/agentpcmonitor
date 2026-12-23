@@ -343,9 +343,11 @@ test('server startup helper fails promptly with bounded stderr and cleanup does 
 });
 
 test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE ticks', { skip: linuxServerSkipReason() }, async () => {
+  // An empty data dir, so a dashboard key on this machine does not turn sign-in on.
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'apm-static-'));
   const port = 43780 + Math.floor(Math.random() * 1000);
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'src', 'server.js')], {
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', APM_AUTH: 'off', APM_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -431,5 +433,6 @@ test('server serves gzip+ETag static assets, 304 Not Modified, and delta SSE tic
     );
   } finally {
     await stopChild(child);
+    await fs.rm(dataDir, { recursive: true, force: true });
   }
 });

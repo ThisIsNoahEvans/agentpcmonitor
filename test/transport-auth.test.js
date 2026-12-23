@@ -18,7 +18,9 @@ test('keys are shown once, stored hashed and revocable', () => {
   const admin = auth.createKey({ role: 'admin', label: 'Laptop' });
   assert.match(admin.key, /^apm_[0-9a-f]{12}_/);
   const raw = fs.readFileSync(auth.file, 'utf8');
-  assert.ok(!raw.includes(admin.key.split('_')[2]), 'secret must not be stored');
+  const secret = admin.key.replace(/^apm_[0-9a-f]{12}_/, ''); // may itself contain "_"
+  assert.equal(secret.length, 43);
+  assert.ok(!raw.includes(secret), 'secret must not be stored');
   assert.equal((fs.statSync(auth.file).mode & 0o777).toString(8), '600');
   assert.equal(auth.verifyKey(admin.key).role, 'admin');
   assert.equal(auth.verifyKey(admin.key.slice(0, -1) + (admin.key.endsWith('A') ? 'B' : 'A')), null);

@@ -48,13 +48,18 @@ export const roleAllows = (have, need) => (rank[have] || 0) >= (rank[need] || 99
  * Auth mode, decided per request so adding the first key switches auth on at once:
  *   APM_AUTH=off       never (only allowed when HOST is loopback and TLS is off)
  *   APM_AUTH=required  always
+ *   APM_AUTH=access    Cloudflare Access visitors relayed by APM_TRUST_PROXY are admins; others need a key
  *   APM_AUTH=auto      (default) when any key exists or HOST is not loopback
  * A damaged auth.json always means required: the store never fails open.
  */
 export function resolveAuthMode({ env = process.env, host = '127.0.0.1', hasKeys = false, damaged = false } = {}) {
   const setting = String(env.APM_AUTH || 'auto').toLowerCase();
-  if (!['auto', 'off', 'required'].includes(setting)) return { mode: 'required', error: `Unknown APM_AUTH value "${env.APM_AUTH}"` };
+  if (!['auto', 'off', 'required', 'access'].includes(setting)) return { mode: 'required', error: `Unknown APM_AUTH value "${env.APM_AUTH}"` };
   if (damaged) return { mode: 'required', error: null };
+  if (setting === 'access') {
+    if (!parseTrustedProxies(env.APM_TRUST_PROXY).size) return { mode: 'required', error: 'APM_AUTH=access needs APM_TRUST_PROXY set to the address cloudflared connects from' };
+    return { mode: 'access', error: null };
+  }
   if (setting === 'off') {
     if (!isLoopbackHost(host)) return { mode: 'required', error: 'APM_AUTH=off is only allowed when HOST is a loopback address' };
     return { mode: 'off', error: null };
@@ -91,6 +96,16 @@ export function isSecureRequest(req, { tls = false, trustedProxies = new Set() }
   const proto = forwardedProto(req);
   if (isLoopbackAddress(remote)) return proto !== 'http';
   return trustedProxies.has(remote) && proto === 'https';
+}
+
+/**
+ * Did this request come through Cloudflare Access? Only a listed proxy is believed, and
+ * only for https visitors carrying the assertion Access adds, so direct LAN requests and
+ * a tunnel whose Access policy was removed still need a key.
+ */
+export function isAccessRequest(req, { trustedProxies = new Set() } = {}) {
+  const remote = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  return trustedProxies.has(remote) && forwardedProto(req) === 'https' && Boolean(req.headers['cf-access-jwt-assertion']);
 }
 
 /** Is the browser's view of this request https (decides the cookie Secure flag)? */
@@ -158,7 +173,7 @@ export function createRateLimiter({ max = 10, windowMs = 15 * 60_000, globalMax 
 }
 
 /**
- * identify(req) -> { role, via: 'off'|'cookie'|'bearer', keyId, label, gen, exp } | null
+ * identify(req) -> { role, via: 'off'|'access'|'cookie'|'bearer', keyId, label, gen, exp } | null
  * gen and exp let long-lived streams notice revocation, rotation and expiry.
  */
 export function createGuard({ auth, env = process.env, host = '127.0.0.1', tls = false }) {
@@ -173,6 +188,9 @@ export function createGuard({ auth, env = process.env, host = '127.0.0.1', tls =
       const key = auth.verifyKey(header.slice(7).trim());
       return key ? { role: key.role, via: 'bearer', keyId: key.id, label: key.label, gen: null, exp: null } : null;
     }
+    if (mode().mode === 'access' && isAccessRequest(req, opts)) {
+      return { role: 'admin', via: 'access', keyId: 'cloudflare-access', label: 'Cloudflare Access', gen: null, exp: null };
+    }
     const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (cookie) {
       const s = auth.verifySession(cookie);
@@ -185,7 +203,7 @@ export function createGuard({ auth, env = process.env, host = '127.0.0.1', tls =
   // Long-lived streams re-check their identity so revocation and expiry end them.
   function stillValid(identity, at = Date.now()) {
     if (!identity) return false;
-    if (identity.via === 'off') return mode().mode === 'off';
+    if (identity.via === 'off' || identity.via === 'access') return mode().mode === identity.via;
     if (identity.exp != null && identity.exp <= at) return false;
     if (identity.via === 'cookie' && identity.gen !== auth.sessionGeneration()) return false;
     return auth.listKeys().some((k) => k.id === identity.keyId && k.role === identity.role);

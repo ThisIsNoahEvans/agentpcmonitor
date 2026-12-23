@@ -103,7 +103,7 @@ export async function createTransport({
     const identity = guard.identify(req);
     req.apmIdentity = identity;
     if (method !== 'GET' && method !== 'HEAD') {
-      const err = csrfError(req, { viaCookie: identity?.via === 'cookie' || pathname === '/api/auth/login' });
+      const err = csrfError(req, { viaCookie: ['cookie', 'access'].includes(identity?.via) || pathname === '/api/auth/login' });
       if (err) {
         respond(req, res, 403, { ok: false, error: err });
         return true;
@@ -169,7 +169,7 @@ export async function createTransport({
     const mode = guard.mode().mode;
 
     if (method === 'GET' && pathname === '/login') {
-      if (mode === 'off') return redirect(res, '/');
+      if (mode === 'off' || id?.via === 'access') return redirect(res, '/');
       return html(res, 200, loginPage({ secure: guard.isSecure(req) }));
     }
     if (method === 'GET' && pathname === '/access') return html(res, 200, accessPage());
@@ -178,6 +178,7 @@ export async function createTransport({
       return respond(req, res, 200, {
         mode,
         authenticated: Boolean(id && id.via !== 'off'),
+        via: id?.via ?? null,
         role: id?.role ?? null,
         label: id?.label ?? null,
         secure: guard.isSecure(req),
@@ -307,7 +308,7 @@ export async function createTransport({
       if (typeof mod?.action !== 'function') throw new HttpError(404, 'Not found');
       // With auth off nobody is signed in, so modules get at most 'viewer'. Management can act on
       // this host directly (and wake other PCs), so it needs a signed-in admin before dispatch.
-      const signedIn = id.via === 'cookie' || id.via === 'bearer';
+      const signedIn = ['cookie', 'bearer', 'access'].includes(id.via);
       const role = signedIn ? id.role : 'viewer';
       if (ADMIN_ONLY_FLEET.has(name) && !(signedIn && role === 'admin')) {
         throw new HttpError(403, signedIn ? 'Admin role required' : 'Sign in as an admin first (create a key with node src/transport/cli.js keys add --role admin)');
