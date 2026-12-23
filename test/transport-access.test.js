@@ -266,3 +266,32 @@ test('companion commands stay off unless both the host and the companion allow t
     assert.equal(s.role, 'admin');
   } finally { await h.close(); }
 });
+
+test('APM_AUTH=access: Cloudflare Access visitors skip sign-in, everyone else still needs a key', async () => {
+  const h = await harness({ APM_AUTH: 'access', APM_TRUST_PROXY: '127.0.0.1' });
+  try {
+    const cf = { 'x-forwarded-proto': 'https', 'cf-access-jwt-assertion': 'x.y.z' };
+    assert.equal((await call(h.base, '/api/stats', { headers: cf })).status, 200);
+    const page = await call(h.base, '/login', { headers: cf });
+    assert.equal(page.status, 303);
+    assert.equal(page.headers.get('location'), '/');
+    const s = await (await call(h.base, '/api/auth/session', { headers: cf })).json();
+    assert.deepEqual([s.via, s.role, s.authenticated], ['access', 'admin', true]);
+    const post = (headers) => call(h.base, '/api/storage/cleanup', { method: 'POST', headers });
+    assert.equal((await post({ ...cf, ...same(h.base) })).status, 200);
+    assert.equal((await post(cf)).status, 403, 'no Origin');
+    assert.equal((await post({ ...cf, origin: 'https://evil.example' })).status, 403);
+    const mgmt = await call(h.base, '/api/fleet/management', { method: 'POST', headers: { ...cf, ...same(h.base) }, body: { op: 'wake' } });
+    assert.equal((await mgmt.json()).role, 'admin');
+
+    assert.equal((await call(h.base, '/api/stats')).status, 401, 'no Access assertion');
+    assert.equal((await call(h.base, '/api/stats', { headers: { ...cf, 'x-forwarded-proto': 'http' } })).status, 401);
+  } finally { await h.close(); }
+
+  const lan = await harness({ APM_AUTH: 'access', APM_TRUST_PROXY: '10.0.0.2' });
+  try {
+    const spoofed = { 'x-forwarded-proto': 'https', 'cf-access-jwt-assertion': 'x.y.z' };
+    assert.equal((await call(lan.base, '/api/stats', { headers: spoofed })).status, 401, 'untrusted address cannot spoof the headers');
+  } finally { await lan.close(); }
+  await assert.rejects(harness({ APM_AUTH: 'access' }), /APM_TRUST_PROXY/);
+});

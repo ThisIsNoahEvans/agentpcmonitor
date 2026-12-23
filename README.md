@@ -42,7 +42,7 @@ npm start
 
 Every setting is documented in [`.env.example`](.env.example).
 
-> **Security:** create a dashboard key (`node src/transport/cli.js keys add --role admin`) and sign-in is required from then on, with admin and viewer roles. Sign-in is always required when `HOST` is not loopback, and credentials are only accepted over HTTPS or from this machine. With no keys on a loopback `HOST`, the dashboard stays open as before, so protect any tunnel with something like Cloudflare Access. The API exposes process names, paths and hardware details. Keys, roles, pairing companion PCs, TLS and recovery are covered in [docs/transport.md](docs/transport.md).
+> **Security:** create a dashboard key (`node src/transport/cli.js keys add --role admin`) and sign-in is required from then on, with admin and viewer roles. Sign-in is always required when `HOST` is not loopback, and credentials are only accepted over HTTPS or from this machine. With no keys on a loopback `HOST`, the dashboard stays open as before, so protect any tunnel with something like Cloudflare Access. Behind Cloudflare Access, `APM_AUTH=access` skips the dashboard's own sign-in. The API exposes process names, paths and hardware details. Keys, roles, pairing companion PCs, TLS and recovery are covered in [docs/transport.md](docs/transport.md).
 
 ### Compare agent PCs
 

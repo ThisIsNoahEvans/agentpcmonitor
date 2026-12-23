@@ -10,9 +10,12 @@ This covers who can open the dashboard, how other PCs join the fleet, and how fl
 | loopback | yes | `auto` | Sign-in required |
 | anything else (`0.0.0.0`, a LAN address) | either | `auto` | Sign-in required. With no keys yet, nobody can get in until you create one |
 | any | any | `required` | Sign-in required |
+| any | any | `access` | No sign-in for visitors that Cloudflare Access let through (see below). Everyone else needs a key |
 | loopback | any | `off` | Open. The server refuses to start with `off` on a non-loopback `HOST` |
 
-Creating the first key turns sign-in on within a second. You do not need to restart. If `auth.json` is damaged, sign-in stays on and no key works until you fix the file (see [Recovery](#recovery)).
+With `APM_AUTH=access`, set `APM_TRUST_PROXY` to the address `cloudflared` connects from (`127.0.0.1` if it runs here). A request is treated as an admin when it comes from that address, was HTTPS, and carries the `Cf-Access-Jwt-Assertion` header Access adds. The header's signature is not checked, so the proxy machine is trusted: every person your Access policy admits is an admin. Direct requests, for example from the LAN, still need a key.
+
+With `auto`, creating the first key turns sign-in on within a second. You do not need to restart. If `auth.json` is damaged, sign-in stays on and no key works until you fix the file (see [Recovery](#recovery)).
 
 Credentials are only accepted over a private connection:
 

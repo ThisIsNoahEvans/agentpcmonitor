@@ -60,7 +60,7 @@ async function api(p,body){const r=await fetch(p,body===undefined?{cache:'no-sto
 const d=await r.json().catch(()=>({}));if(r.status===401){location.replace('/login?next=/access');throw new Error('Signed out');}if(!r.ok)throw new Error(d.error||r.statusText);return d;}
 function say(t,bad){msg.textContent=t;msg.className=bad?'err':'ok';}
 async function load(){const s=await api('/api/auth/session');$('who').textContent=s.mode==='off'?'Authentication is off (loopback only).':'Signed in as '+(s.label||'key')+' ('+s.role+').';
-$('logout').classList.toggle('hidden',s.mode==='off');if(s.role!=='admin'||s.mode==='off'){if(s.mode==='off')$('who').textContent+=' Create the first admin key with the CLI to manage access here.';return;}
+$('logout').classList.toggle('hidden',s.mode==='off'||s.via==='access');if(s.role!=='admin'||s.mode==='off'){if(s.mode==='off')$('who').textContent+=' Create the first admin key with the CLI to manage access here.';return;}
 $('admin').classList.remove('hidden');const [k,c]=await Promise.all([api('/api/auth/keys'),api('/api/auth/companions')]);
 $('keys').innerHTML=k.keys.map(x=>'<tr><td>'+esc(x.label)+'</td><td>'+esc(x.role)+'</td><td>'+esc(when(x.createdAt))+'</td><td><button class="danger" data-key="'+esc(x.id)+'">Revoke</button></td></tr>').join('')||'<tr><td colspan=4 class=muted>No keys</td></tr>';
 $('comps').innerHTML=c.companions.map(x=>'<tr><td>'+esc(x.label)+'<br><span class=muted>'+esc(x.hostname)+'</span></td><td>'+esc(x.status)+'</td><td>'+esc(when(x.seen))+'</td><td>'+esc(x.commands.join(', ')||'none')+'</td><td><button class="danger" data-comp="'+esc(x.id)+'">Revoke</button></td></tr>').join('')||'<tr><td colspan=5 class=muted>No companions paired</td></tr>';}
