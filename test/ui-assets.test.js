@@ -64,3 +64,11 @@ test('all public HTML assets and JS module imports exist and are registered in s
     assert.ok(swSrc.includes(`'${asset}'`), `src/public/sw.js ASSETS missing ${asset}`);
   }
 });
+
+test('the timeline search keeps a visible label that names and focuses it', async () => {
+  const html = await fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  assert.match(html, /<label for="tl-search">[^<\s][^<]*<\/label>/);
+  const input = html.match(/<input id="tl-search"[^>]*>/)[0];
+  // aria-label would override the visible text as the accessible name.
+  assert.doesNotMatch(input, /aria-label/);
+});
