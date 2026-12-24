@@ -599,7 +599,8 @@ function renderT3(t3, force = false) {
 
 /* ---------- GitHub Runners ---------- */
 
-const runnerState = (r) => (!r.service.active ? 'down' : r.busy ? 'busy' : 'idle');
+const RUNNER_STATE_LABEL = { busy: 'Busy', idle: 'Idle', standby: 'Standby', down: 'Offline' };
+const runnerIssue = (r) => r.state === 'down' || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0;
 
 function renderRunners(rd, force = false) {
   if (!rd?.runners) return;
@@ -607,9 +608,9 @@ function renderRunners(rd, force = false) {
   renderedRevs.runners = revs.runners;
 
   const { runners, summary, alerts } = rd;
-  const downCount = runners.filter((r) => !r.service.active).length;
-  setText($('runners-meta'), `${summary.busy}/${summary.total} busy${downCount ? ` · ${downCount} offline` : ''} · ${fmtBytes(summary.totalWorkBytes)} of work files`);
-  setText($('ov-runners-meta'), `${summary.busy}/${summary.active ?? summary.total} busy${downCount ? ` · ${downCount} offline` : ''}`);
+  const counts = `${summary.busy}/${summary.active} busy${summary.standby ? ` · ${summary.standby} on standby` : ''}${summary.down ? ` · ${summary.down} offline` : ''}`;
+  setText($('runners-meta'), `${counts} · ${fmtBytes(summary.totalWorkBytes)} of work files`);
+  setText($('ov-runners-meta'), counts);
 
   // Overview adaptive widget: busy jobs listed first, then compact matrix
   const ovEl = $('ov-runners');
@@ -622,7 +623,7 @@ function renderRunners(rd, force = false) {
         ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}" ${opens(`busy-${r.name}`)}><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
         : '';
       const matrix = `<div class="runner-matrix">${runners.map((r) => {
-        const st = runnerState(r);
+        const st = r.state;
         const short = r.name.replace(/^.*-(\d+)$/, '#$1');
         return `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" data-k="rm-${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
       }).join('')}</div>`;
@@ -632,7 +633,7 @@ function renderRunners(rd, force = false) {
 
   // Machine full runners list
   if (getActiveTab() === 'machine') {
-    const downNames = runners.filter((r) => !r.service.active).map((r) => r.name);
+    const downNames = runners.filter((r) => r.state === 'down').map((r) => r.name);
     const otherAlerts = alerts.filter((a) => !/inactive|dead|down/i.test(a.message));
     const banners = [];
     if (downNames.length === 1) banners.push(`<div class="banner bad">${esc(downNames[0])} is offline</div>`);
@@ -642,17 +643,17 @@ function renderRunners(rd, force = false) {
     }
     setHtml($('runners-alerts'), banners.join(''));
 
-    const issueCount = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0).length;
+    const issueCount = runners.filter(runnerIssue).length;
     const issBtn = document.querySelector('#runners-filter button[data-f="issues"]');
     if (issBtn) issBtn.innerHTML = `Issues<span class="n num">${issueCount}</span>`;
     let list = runners;
     if (runnersFilter === 'busy') list = runners.filter((r) => r.busy);
-    else if (runnersFilter === 'issues') list = runners.filter((r) => !r.service.active || r.workWarn || r.journalErrorCount > 0 || r.recentFailures > 0);
+    else if (runnersFilter === 'issues') list = runners.filter(runnerIssue);
 
     const canAct = actionsEnabled();
     setHtml($('runners-grid'), list.length
       ? list.map((r) => {
-          const st = runnerState(r);
+          const st = r.state;
           const job = r.busy && r.currentJob ? esc(r.currentJob) : r.lastJob ? esc(r.lastJob.name) : '<span class="faint">No job yet</span>';
           const res = r.lastJob?.result?.toLowerCase();
           const last = r.busy
@@ -665,7 +666,7 @@ function renderRunners(rd, force = false) {
             : '';
           return `<div class="rl ${st}" data-runner="${esc(r.name)}" ${opens(`rl-${r.name}`)}>
             <span class="rl-dot"></span>
-            <b>${esc(r.name)}<small>${st === 'down' ? 'Offline' : st === 'busy' ? 'Busy' : 'Idle'}</small></b>
+            <b>${esc(r.name)}<small>${RUNNER_STATE_LABEL[st]}</small></b>
             <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || r.repo || '')}">${job}</span>
             ${last}
             <span class="rl-work num ${r.workWarn ? 'warn' : ''}">${fmtBytes(r.workBytes)}${r.service.nRestarts ? ` · ${r.service.nRestarts} restarts` : ''}</span>
@@ -899,7 +900,7 @@ function attentionItems(s) {
   if (hot.length === 1) add('warn', 'ai', `${hot[0].label} ≥90%`, 'limits-grid');
   else if (hot.length > 1) add('warn', 'ai', `${hot.length} AI accounts ≥90%`, 'limits-grid');
 
-  const down = (s.runners?.runners || []).filter((r) => !r.service.active);
+  const down = (s.runners?.runners || []).filter((r) => r.state === 'down');
   if (down.length) add('bad', 'machine', `${down.length} runner${down.length > 1 ? 's' : ''} down`, 'runners-grid');
   for (const a of (s.runners?.alerts || []).slice(0, 2)) {
     if (!down.length || !/down|inactive/i.test(a.message)) {
@@ -995,7 +996,7 @@ function renderNavAndAttention(s) {
   const agMeta = !s.t3.service.active ? { t: 'off', c: 'bad' } : { t: String(s.t3.agents.length), c: '' };
 
   const r = s.runners;
-  const down = (r?.runners || []).filter((x) => !x.service.active).length;
+  const down = r?.summary?.down || 0;
   const mMeta = down ? { t: `${down} down`, c: 'bad' } : r?.summary?.busy ? { t: `${r.summary.busy} busy`, c: '' } : { t: '', c: '' };
 
   const root = s.storage?.filesystems?.find((f) => f.mount === '/');
@@ -1071,11 +1072,11 @@ function inspectAgent(idx) {
 function inspectRunner(name) {
   const r = snap?.runners?.runners?.find((x) => x.name === name);
   if (!r) return;
-  const st = runnerState(r);
+  const st = r.state;
   const canAct = actionsEnabled() && r.service?.unit;
   openInspector(r.name, `
     <div class="kv-grid">
-      <div class="kv"><span>Status</span><b><span class="tag ${st === 'down' ? 'bad' : st === 'busy' ? 'accent' : 'ok'}">${st}</span></b></div>
+      <div class="kv"><span>Status</span><b><span class="tag ${st === 'down' ? 'bad' : st === 'busy' ? 'accent' : st === 'standby' ? '' : 'ok'}">${st}</span></b></div>
       <div class="kv"><span>Scope</span><b>${esc(r.repo || r.scopeKind || '—')}</b></div>
       <div class="kv"><span>_work size</span><b class="num">${fmtBytes(r.workBytes)}</b></div>
       <div class="kv"><span>Restarts</span><b class="num">${r.service.nRestarts}</b></div>

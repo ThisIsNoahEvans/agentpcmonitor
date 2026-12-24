@@ -536,6 +536,8 @@ body:not([data-view="overview"], [data-sub="now"]) :is(.host-detail, .fleet-slot
 .rm-cell i, .rl-dot, .dc-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--faint); }
 .rm-cell.busy i, .rl.busy .rl-dot, .dc-row.running .dc-dot { border-color: var(--ok); background: var(--ok); }
 .rm-cell.down i, .rl.down .rl-dot, .dc-row.bad .dc-dot { border-color: var(--bad); background: var(--bad); }
+.rm-cell.standby i, .rl.standby .rl-dot { border-style: dashed; }
+.rm-cell.standby, .rl.standby > b { color: var(--muted); }
 .rm-cell.down { color: var(--bad); }
 
 .sensor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px 20px; }

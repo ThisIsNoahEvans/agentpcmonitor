@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const PROPS = 'Id,ActiveState,SubState,NRestarts,MainPID,MemoryCurrent,TasksCurrent,CPUUsageNSec';
+const PROPS = 'Id,ActiveState,SubState,UnitFileState,Result,NRestarts,MainPID,MemoryCurrent,TasksCurrent,CPUUsageNSec';
 
 const unitCache = new Map(); // unit -> parsed status
 let lastBatchAt = 0;
@@ -20,6 +20,8 @@ function emptyUnit(unit) {
     activeState: 'unknown',
     state: 'unknown',
     subState: 'unknown',
+    unitFileState: 'unknown',
+    result: 'unknown',
     nRestarts: 0,
     memoryBytes: 0,
     mainPid: null,
@@ -51,6 +53,8 @@ export function parseSystemctlBatch(stdout, requestedUnits = []) {
       activeState: props.ActiveState || 'unknown',
       state: props.ActiveState || 'unknown',
       subState: props.SubState || 'unknown',
+      unitFileState: props.UnitFileState || 'unknown',
+      result: props.Result || 'unknown',
       nRestarts: Number.isFinite(restarts) ? restarts : 0,
       memoryBytes: Number.isFinite(mem) ? mem : 0,
       mainPid: Number(props.MainPID) || null,

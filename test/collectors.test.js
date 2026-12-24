@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 import { formatDockerDfPayload, formatDockerSize } from '../src/collectors/docker.js';
 import { buildDuCommand, createDuQueue, execDu, parseDuOutput, queueDuBytes } from '../src/collectors/duQueue.js';
 import { parseProcStat } from '../src/collectors/procScan.js';
+import { classifyRunner, confirmGithubOffline } from '../src/collectors/runners.js';
 import { parseSystemctlBatch } from '../src/collectors/systemdUnits.js';
 import {
   createBoundedTextBuffer,
@@ -36,6 +37,31 @@ test('parseProcStat handles spaces and parentheses inside comm', () => {
   assert.equal(parseProcStat('malformed line'), null);
 });
 
+test('a cleanly stopped on-demand runner is on standby, not down', () => {
+  const service = (over) => ({ active: false, activeState: 'inactive', unitFileState: 'disabled', result: 'success', ...over });
+  assert.equal(classifyRunner(service()), 'standby');
+  assert.equal(classifyRunner(service({ activeState: 'deactivating' })), 'standby');
+  assert.equal(classifyRunner(service({ active: true, activeState: 'active' })), 'idle');
+  assert.equal(classifyRunner(service({ active: true, activeState: 'active' }), true), 'busy');
+  // Always-on runner stopped, a crash, a crash loop, and an unreadable unit are all real problems.
+  assert.equal(classifyRunner(service({ unitFileState: 'enabled' })), 'down');
+  assert.equal(classifyRunner(service({ activeState: 'failed', result: 'exit-code' })), 'down');
+  assert.equal(classifyRunner(service({ activeState: 'activating', result: 'exit-code' })), 'down');
+  assert.equal(classifyRunner(service({ activeState: 'unknown', unitFileState: 'unknown', result: 'unknown' })), 'down');
+});
+
+test('GitHub offline needs two samples in a row while the service runs', () => {
+  const seen = new Map();
+  const check = (sampleAt, status, serviceActive = true) => confirmGithubOffline('r', { serviceActive, status, sampleAt }, seen);
+  assert.equal(check(1, 'offline', false), false); // on standby
+  assert.equal(check(1, 'offline'), false); // just started: the sample predates it
+  assert.equal(check(1, 'offline'), false); // same sample again
+  assert.equal(check(2, 'online'), false);
+  assert.equal(check(3, 'offline'), false);
+  assert.equal(check(4, 'offline'), true);
+  assert.equal(check(5, 'online'), false);
+});
+
 test('parseSystemctlBatch parses multiple units in one output', () => {
   const stdout = [
     'Id=t3code.service',
@@ -50,6 +76,8 @@ test('parseSystemctlBatch parses multiple units in one output', () => {
     'Id=gh-runner@runner-1.service',
     'ActiveState=failed',
     'SubState=failed',
+    'UnitFileState=enabled',
+    'Result=exit-code',
     'MainPID=0',
     'NRestarts=3',
     'MemoryCurrent=[not set]',
@@ -65,6 +93,8 @@ test('parseSystemctlBatch parses multiple units in one output', () => {
     activeState: 'active',
     state: 'active',
     subState: 'running',
+    unitFileState: 'unknown',
+    result: 'unknown',
     nRestarts: 0,
     memoryBytes: 524288000,
     mainPid: 1001,
@@ -77,6 +107,8 @@ test('parseSystemctlBatch parses multiple units in one output', () => {
     activeState: 'failed',
     state: 'failed',
     subState: 'failed',
+    unitFileState: 'enabled',
+    result: 'exit-code',
     nRestarts: 3,
     memoryBytes: 0,
     mainPid: null,

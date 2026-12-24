@@ -115,3 +115,14 @@ test('AI limit notifications use the provider window labels', async () => {
   const near = evaluateConditions(s).find((c) => c.key === 'limit-near:cursor:session');
   assert.match(near.body, /^Cursor Models limit nearly used up/);
 });
+
+test('a runner on standby raises nothing, a runner that is down does', () => {
+  const runner = (state, service) => snapshot({ runners: { runners: [{ name: 'r1', state, service: { active: false, nRestarts: 0, ...service } }] } });
+  const engine = createEngine(null, { now: T0 });
+  const standby = runner('standby', { activeState: 'inactive', subState: 'dead' });
+  assert.deepEqual(engine.evaluate(standby, [], at(0)), []);
+  assert.deepEqual(engine.evaluate(standby, [], at(600)), []);
+  const down = runner('down', { activeState: 'failed', subState: 'failed' });
+  engine.evaluate(down, [], at(610));
+  assert.deepEqual(titles(engine.evaluate(down, [], at(680))), ['Runner r1 is down']);
+});

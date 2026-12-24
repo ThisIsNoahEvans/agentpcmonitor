@@ -40,6 +40,7 @@ let discoveredCache = { runners: [], rootMtimeMs: 0, updatedAt: 0 };
 const diagCache = new Map(); // runnerDir -> { checkedAt, newestName, size, mtimeMs, result }
 const workSizeCache = new Map(); // name -> { bytes, updatedAt, dirMtimeMs, inFlight, dirty }
 const prevBusyByRunner = new Map(); // name -> boolean
+const ghOfflineByRunner = new Map(); // name -> { sampleAt, count } of offline samples while the service ran
 const ghApiCache = new Map(); // apiPath -> { runners: Map, updatedAt, error, inFlight }
 
 let journalBatchCache = { byUnit: new Map(), updatedAt: 0, inFlight: false };
@@ -419,12 +420,40 @@ function getGitHubRunnersCached(apiPath) {
   return cached;
 }
 
+/**
+ * 'busy' | 'idle' | 'standby' | 'down'. An on-demand runner has a unit that is not enabled at
+ * boot and that something else (such as an autoscaler) starts when jobs queue. Stopped cleanly,
+ * it is on standby. An enabled unit that is stopped, or any unit that failed, is down.
+ */
+export function classifyRunner(service, busy = false) {
+  if (service.active) return busy ? 'busy' : 'idle';
+  const stopped = service.activeState === 'inactive' || service.activeState === 'deactivating';
+  const onDemand = service.unitFileState === 'disabled';
+  return stopped && onDemand && service.result === 'success' ? 'standby' : 'down';
+}
+
+/**
+ * GitHub's status is polled every couple of minutes, so one offline sample may predate the
+ * runner starting or catch it between two jobs. Only two in a row, taken while the service
+ * was running, count as offline.
+ */
+export function confirmGithubOffline(name, { serviceActive, status, sampleAt }, seen = ghOfflineByRunner) {
+  if (!serviceActive || !status || status === 'online') {
+    seen.delete(name);
+    return false;
+  }
+  const prev = seen.get(name);
+  if (!prev) seen.set(name, { sampleAt, count: 1 });
+  else if (prev.sampleAt !== sampleAt) seen.set(name, { sampleAt, count: prev.count + 1 });
+  return seen.get(name).count >= 2;
+}
+
 export async function collectRunners({ procScan = null, unitMap = null, active = true } = {}) {
   const discovered = await discoverRunners();
   if (!discovered.length) {
     return {
       runners: [],
-      summary: { total: 0, active: 0, busy: 0, totalWorkBytes: 0 },
+      summary: { total: 0, active: 0, busy: 0, standby: 0, down: 0, totalWorkBytes: 0 },
       alerts: [],
     };
   }
@@ -455,6 +484,8 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
         active: unitInfo.active,
         activeState: unitInfo.activeState,
         subState: unitInfo.subState,
+        unitFileState: unitInfo.unitFileState,
+        result: unitInfo.result,
         nRestarts: unitInfo.nRestarts,
         memoryBytes: unitInfo.memoryBytes,
         mainPid: unitInfo.mainPid,
@@ -475,7 +506,13 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
 
       const journalErrors = journalBatchCache.byUnit.get(r.unit) || [];
       const ghScope = ghByApiPath.get(r.apiPath);
-      const ghInfo = ghScope?.runners?.get(r.agentName) || null;
+      const ghStatus = ghScope?.runners?.get(r.agentName) || null;
+      const ghInfo = ghStatus && {
+        ...ghStatus,
+        offline: confirmGithubOffline(r.name, {
+          serviceActive: service.active, status: ghStatus.status, sampleAt: ghScope.updatedAt,
+        }),
+      };
 
       return {
         name: r.name,
@@ -483,6 +520,7 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
         repo: r.repo,
         scopeKind: r.scopeKind,
         service,
+        state: classifyRunner(service, busy),
         busy,
         worker: worker ? { pid: worker.pid, cpuPct: worker.cpuPct, rssBytes: worker.rssBytes } : null,
         currentJob: busy ? diag.currentJob : null,
@@ -500,11 +538,15 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
   const alerts = [];
   let activeCount = 0;
   let busyCount = 0;
+  let standbyCount = 0;
+  let downCount = 0;
   let totalWorkBytes = 0;
 
   for (const r of runners) {
     if (r.service.active) activeCount += 1;
-    else {
+    if (r.state === 'standby') standbyCount += 1;
+    if (r.state === 'down') {
+      downCount += 1;
       alerts.push({
         severity: 'error',
         runner: r.name,
@@ -521,7 +563,7 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
         message: `${r.name} has restarted ${r.service.nRestarts} time(s)`,
       });
     }
-    if (r.github && r.github.status !== 'online' && r.service.active) {
+    if (r.github?.offline) {
       alerts.push({
         severity: 'warn',
         runner: r.name,
@@ -536,6 +578,8 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
       total: runners.length,
       active: activeCount,
       busy: busyCount,
+      standby: standbyCount,
+      down: downCount,
       totalWorkBytes,
     },
     alerts,
