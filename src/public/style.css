@@ -303,6 +303,9 @@ body:not([data-view="overview"], [data-sub="now"]) :is(.host-detail, .fleet-slot
 .fv-head .btn { margin-left: auto; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 .toolbar .grow { flex: 1 1 220px; max-width: 420px; }
+.field { display: flex; align-items: center; gap: 8px; }
+.field label { flex: none; color: var(--text-2); font-weight: 550; }
+.field .input { flex: 1; min-width: 0; }
 .sub-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 24px 0 10px; }
 .rows > * + *, .hl-list > * + *, .fv-threads > * + *, .fv-attention > * + *, .fv-list > * + *, .fv-accounts > * + *, .fa-list > * + * { border-top: 1px solid var(--line); }
 
