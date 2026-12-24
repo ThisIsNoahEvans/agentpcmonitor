@@ -17,7 +17,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **T3 Code:** active agents, worktrees and their resource use.
 - **Usage by project:** per-project tokens across Claude, Codex, Antigravity, OpenCode and Cursor for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads each supported provider's local session logs and maps their working directories to a T3 project, worktrees included. See [Usage sources and limitations](#usage-sources-and-limitations). Cost is shown only if you set `USAGE_COST_PER_MTOK`.
 - **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
-- **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes.
+- **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes. A runner whose systemd unit is disabled at boot and stopped cleanly is shown as on standby (an autoscaler starts it when needed), not as down.
 - **Docker:** container counts, health and `docker system df`.
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
 - **History:** CPU, RAM, GPU, disk and I/O trends over 1h to 30d. Click a CPU, Memory, GPU or Disk card for the detail view and range picker.

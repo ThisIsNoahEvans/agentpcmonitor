@@ -132,14 +132,13 @@ function resetText(iso) {
 function runnerConditions(s, out) {
   for (const r of s.runners?.runners || []) {
     out.push({
-      key: `runner-down:${r.name}`, category: 'runners', raise: !r.service.active, clear: r.service.active, holdSec: 60, urgent: true,
+      key: `runner-down:${r.name}`, category: 'runners', raise: r.state === 'down', clear: r.state !== 'down', holdSec: 60, urgent: true,
       title: `Runner ${r.name} is down`, body: `Service is ${r.service.activeState} (${r.service.subState})`,
-      recovery: { title: `Runner ${r.name} is back`, body: 'Service is running again' },
+      recovery: { title: `Runner ${r.name} is back`, body: 'It is no longer failing' },
     });
     if (r.github) {
-      const offline = r.service.active && r.github.status !== 'online';
       out.push({
-        key: `runner-offline:${r.name}`, category: 'runners', raise: offline, clear: r.github.status === 'online', holdSec: 180,
+        key: `runner-offline:${r.name}`, category: 'runners', raise: r.github.offline, clear: !r.github.offline, holdSec: 60,
         title: `Runner ${r.name} is offline on GitHub`, body: 'The service is running but GitHub cannot see it',
       });
     }
