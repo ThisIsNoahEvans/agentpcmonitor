@@ -533,6 +533,7 @@ body:not([data-view="overview"], [data-sub="now"]) :is(.host-detail, .fleet-slot
 
 .ov-busy-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 7px 0; }
 .ov-busy-item span { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.runner-host { grid-column: 1 / -1; margin: 8px 0 4px; font-size: inherit; }
 .runner-matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px; }
 .rm-cell { display: flex; align-items: center; gap: 7px; min-height: var(--control); padding: 0 8px; border-radius: 6px; }
 .rm-cell:hover { background: var(--surface-2); }

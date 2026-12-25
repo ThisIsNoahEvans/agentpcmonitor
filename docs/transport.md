@@ -178,3 +178,9 @@ The server loads `src/fleet/NAME.js` for each NAME in `history`, `agents`, `anal
 | `auth.json` is damaged (status shows DAMAGED; nobody can sign in) | Stop the service, move the file aside, start again, then create new keys and re-pair companions. Do **not** set `APM_AUTH=off` on a non-loopback host. The server refuses to start that way |
 | Locked out by the sign-in rate limit | Wait 15 minutes, or restart the service |
 | Need the old open dashboard back | Revoke every key with `keys list` and `keys revoke`, keep `HOST` loopback, and protect the URL another way (Cloudflare Access) |
+
+### Remote Linux runners
+
+For detailed GitHub runner status, install the runner reporter on the Linux machine under the account that owns the runner services. Use Node 22.13 or newer. Place the release in `~/.local/share/agentpcmonitor`, copy `systemd/agentpcmonitor-runners.service` to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now agentpcmonitor-runners.service`. The reporter needs no dashboard credentials or listening port. Use a dedicated installation without the dashboard’s .env.
+
+On the dashboard host, verify key-based SSH and the host key, add the SSH destination to `APM_RUNNER_PEERS` in .env (comma-separated), and restart the dashboard. Add the same destination to `APM_SSH_PCS` for machine metrics. Use unique registered runner names across hosts. Reports refresh every ten seconds. Keep clocks synchronized, since samples older than 35 seconds are excluded with a warning. Remote runners have no restart controls.

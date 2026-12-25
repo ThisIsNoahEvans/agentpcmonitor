@@ -617,6 +617,9 @@ function renderRunners(rd, force = false) {
   renderedRevs.runners = revs.runners;
 
   const { runners, summary, alerts } = rd;
+  const multiHost = runners.some(r => r.host);
+  const hostHeading = (r, i, list) => multiHost && (!i || list[i - 1].host !== r.host)
+    ? `<h3 class="runner-host">${esc(r.host || 'This PC')}</h3>` : '';
   const counts = `${summary.busy}/${summary.active} busy${summary.standby ? ` · ${summary.standby} on standby` : ''}${summary.down ? ` · ${summary.down} offline` : ''}`;
   setText($('runners-meta'), `${counts} · ${fmtBytes(summary.totalWorkBytes)} of work files`);
   setText($('ov-runners-meta'), counts);
@@ -629,12 +632,12 @@ function renderRunners(rd, force = false) {
     } else {
       const busyRunners = runners.filter((r) => r.busy);
       const busyHtml = busyRunners.length
-        ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}" ${opens(`busy-${r.name}`)}><b>${esc(r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
+        ? `<div class="ov-busy-list">${busyRunners.map((r) => `<div class="ov-busy-item" data-runner="${esc(r.name)}" ${opens(`busy-${r.name}`)}><b>${esc(r.host ? r.name : r.name.replace(/^.*-(\d+)$/, '#$1'))}</b><span>${esc(r.currentJob || 'Running job')}</span></div>`).join('')}</div>`
         : '';
-      const matrix = `<div class="runner-matrix">${runners.map((r) => {
+      const matrix = `<div class="runner-matrix">${runners.map((r, i) => {
         const st = r.state;
         const short = r.name.replace(/^.*-(\d+)$/, '#$1');
-        return `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" data-k="rm-${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
+        return hostHeading(r, i, runners) + `<button type="button" class="rm-cell ${st}" data-runner="${esc(r.name)}" data-k="rm-${esc(r.name)}" title="${esc(`${r.name} · ${st}${r.currentJob ? `: ${r.currentJob}` : ''}`)}"><i></i>${esc(short)}</button>`;
       }).join('')}</div>`;
       setHtml(ovEl, busyHtml + matrix);
     }
@@ -661,7 +664,7 @@ function renderRunners(rd, force = false) {
 
     const canAct = actionsEnabled();
     setHtml($('runners-grid'), list.length
-      ? list.map((r) => {
+      ? list.map((r, i) => {
           const st = r.state;
           const job = r.busy && r.currentJob ? esc(r.currentJob) : r.lastJob ? esc(r.lastJob.name) : '<span class="faint">No job yet</span>';
           const res = r.lastJob?.result?.toLowerCase();
@@ -673,7 +676,7 @@ function renderRunners(rd, force = false) {
           const restartBtn = canAct && r.service?.unit
             ? `<button type="button" class="icon-btn" data-k="restart-${esc(r.name)}" aria-label="Restart ${esc(r.name)}" data-restart-unit="${esc(r.service.unit)}" data-restart-name="${esc(r.name)}" title="Restart runner">${icon('refresh')}</button>`
             : '';
-          return `<div class="rl ${st}" data-runner="${esc(r.name)}" ${opens(`rl-${r.name}`)}>
+          return hostHeading(r, i, list) + `<div class="rl ${st}" data-runner="${esc(r.name)}" ${opens(`rl-${r.name}`)}>
             <span class="rl-dot"></span>
             <b>${esc(r.name)}<small>${RUNNER_STATE_LABEL[st]}</small></b>
             <span class="rl-job" title="${esc(r.currentJob || r.lastJob?.name || r.repo || '')}">${job}</span>
@@ -1089,7 +1092,7 @@ function inspectRunner(name) {
       <div class="kv"><span>Scope</span><b>${esc(r.repo || r.scopeKind || '—')}</b></div>
       <div class="kv"><span>_work size</span><b class="num">${fmtBytes(r.workBytes)}</b></div>
       <div class="kv"><span>Restarts</span><b class="num">${r.service.nRestarts}</b></div>
-      <div class="kv"><span>Service</span><b class="mono small">${esc(r.service.unit || r.service.state)}</b></div>
+      <div class="kv"><span>Service</span><b class="mono small">${esc(r.service.unit || r.service.activeState)}</b></div>
       <div class="kv"><span>Recent failures</span><b class="num">${r.recentFailures || 0}</b></div>
     </div>
     ${r.currentJob ? `<div class="cust-section"><h3>Current job</h3><div class="code-box">${esc(r.currentJob)}</div></div>` : ''}

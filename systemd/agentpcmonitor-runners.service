@@ -1,0 +1,14 @@
+[Unit]
+Description=Agent PC Monitor runner reporter
+
+[Service]
+WorkingDirectory=%h/.local/share/agentpcmonitor
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node src/runner-reporter.js
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
