@@ -44,6 +44,10 @@ Every setting is documented in [`.env.example`](.env.example).
 
 > **Security:** create a dashboard key (`node src/transport/cli.js keys add --role admin`) and sign-in is required from then on, with admin and viewer roles. Sign-in is always required when `HOST` is not loopback, and credentials are only accepted over HTTPS or from this machine. With no keys on a loopback `HOST`, the dashboard stays open as before, so protect any tunnel with something like Cloudflare Access. Behind Cloudflare Access, `APM_AUTH=access` skips the dashboard's own sign-in. The API exposes process names, paths and hardware details. Keys, roles, pairing companion PCs, TLS and recovery are covered in [docs/transport.md](docs/transport.md).
 
+### Connect Grok or another MCP client
+
+[Set up read-only MCP access](docs/mcp.md) with a dashboard viewer key. Query machines, GitHub runners, AI account limits, usage, history and alerts over Streamable HTTP at `/mcp` or through the bundled stdio bridge.
+
 ### Compare agent PCs
 
 Set `APM_SSH_PCS=windows-laptop,user@linux-builder` in the Linux monitor’s `.env` and restart the service. Use comma-separated SSH host aliases or destinations. Leave it empty for the original single-machine workflow.
