@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { expandHome } from '../env.js';
+import { runnerPeers } from './runnerPeers.js';
 import { queueDuBytes } from './duQueue.js';
 import { getLastProcScan, scanProcesses } from './procScan.js';
 import { getCachedUnit, queryUserUnits } from './systemdUnits.js';
@@ -448,16 +449,10 @@ export function confirmGithubOffline(name, { serviceActive, status, sampleAt }, 
   return seen.get(name).count >= 2;
 }
 
+const remoteReports = runnerPeers(process.env.APM_RUNNER_PEERS);
+
 export async function collectRunners({ procScan = null, unitMap = null, active = true } = {}) {
   const discovered = await discoverRunners();
-  if (!discovered.length) {
-    return {
-      runners: [],
-      summary: { total: 0, active: 0, busy: 0, standby: 0, down: 0, totalWorkBytes: 0 },
-      alerts: [],
-    };
-  }
-
   const runnerUnits = discovered.map((r) => r.unit);
   const units =
     unitMap ||
@@ -535,7 +530,20 @@ export async function collectRunners({ procScan = null, unitMap = null, active =
     })
   );
 
-  const alerts = [];
+  return summarizeRunners(runners, remoteReports());
+}
+
+export function summarizeRunners(local, { rows, unavailable }) {
+  const runners = [...local];
+  const names = new Set(local.flatMap(r => [r.name, r.agentName]));
+  for (const row of rows) {
+    if (names.has(row.name)) continue;
+    names.add(row.name);
+    runners.push(row);
+  }
+  const alerts = unavailable.map(host => ({
+    severity: 'warn', message: 'Runner data unavailable or stale for ' + host,
+  }));
   let activeCount = 0;
   let busyCount = 0;
   let standbyCount = 0;
