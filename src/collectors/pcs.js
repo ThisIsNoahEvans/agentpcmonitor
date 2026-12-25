@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { peerId } from './peerId.js';
 import { activity, machineDetails, probe } from './pcProbe.js';
 
 const script = `${activity}\n${machineDetails}\n${probe}\nprobe().then(data => console.log(JSON.stringify(data)));\n`;
@@ -30,7 +30,7 @@ export function readPC(target) {
 export function createFleet(config = '', read = readPC) {
   const targets = [...new Set(config.split(',').map(s => s.trim()).filter(Boolean))];
   const peers = targets.filter(t => /^[\w][\w.@:-]*$/.test(t)).map(target => ({
-    target, id: 'peer-' + createHash('sha256').update(target).digest('hex').slice(0, 24), label: target.split('@').pop(), status: 'connecting', next: 0, busy: false,
+    target, id: peerId(target), label: target.split('@').pop(), status: 'connecting', next: 0, busy: false,
   }));
   if (peers.length !== targets.length) console.warn('Ignoring invalid APM_SSH_PCS entries');
   let details;
