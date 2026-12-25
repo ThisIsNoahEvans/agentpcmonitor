@@ -182,3 +182,17 @@ test('rate limiter blocks repeated failures per client and globally', () => {
   t = 1000;
   assert.ok(!rl.blocked('a'));
 });
+
+test('reset access is reversible without replacing the bot key or changing admins', t => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const auth = createAuthStore({ dir });
+  const bot = auth.createKey({ role: 'viewer' });
+  const admin = auth.createKey({ role: 'admin' });
+  const toggle = (id, access) => cli(['keys', 'resets', id, '--access', access], { dir, print() {} });
+  toggle(bot.id, 'on');
+  assert.equal(createAuthStore({ dir }).verifyKey(bot.key).role, 'reset');
+  assert.throws(() => toggle(admin.id, 'on'));
+  toggle(bot.id, 'off');
+  assert.equal(createAuthStore({ dir }).verifyKey(bot.key).role, 'viewer');
+});
