@@ -72,7 +72,8 @@ test('router scopes views to All PCs or one PC and keeps hub panels inert elsewh
   assert.deepEqual(tabs.parseHash('#pcs'), { view: 'overview', scope: 'all' }, 'legacy All PCs links still work');
   assert.deepEqual(tabs.parseHash('#machine/local/runners'), { view: 'machine', scope: 'local', sub: 'runners' });
   assert.deepEqual(tabs.parseHash('#machine/local/nope'), { view: 'machine', scope: 'local' }, 'unknown sections are ignored');
-  assert.ok(!tabs.subsFor('machine', 'peer').some((x) => ['runners', 'worktrees'].includes(x.id)), 'hub-only sections stay with the hub');
+  assert.ok(!tabs.subsFor('machine', 'peer').some((x) => ['worktrees'].includes(x.id)), 'hub-only sections stay with the hub');
+  for (const kind of ['peer', 'all', 'local']) assert.ok(tabs.subsFor('machine', kind).some(s => s.id === 'runners'));
   assert.equal(tabs.parseHash('#nope'), null);
   assert.equal(tabs.getActiveTab(), 'machine');
 
@@ -124,7 +125,7 @@ test('every view has a scope view, hub-only detail and a feature slot host', () 
 
 test('hub controls live only inside hub-only panels', () => {
   const regions = [...html.matchAll(/<div class="host-detail[^"]*" data-host-only>([\s\S]*?)<div class="fleet-slots"/g)].map((m) => m[1]).join('\n');
-  for (const id of ['btn-refresh-limits', 'btn-refresh-storage', 'btn-dry-cleanup', 'btn-run-cleanup', 'btn-docker-prune', 'runners-grid', 'procs', 'agents', 'wt-table', 'm-cpu']) {
+  for (const id of ['btn-refresh-limits', 'btn-refresh-storage', 'btn-dry-cleanup', 'btn-run-cleanup', 'btn-docker-prune', 'procs', 'agents', 'wt-table', 'm-cpu']) {
     assert.ok(regions.includes(`id="${id}"`), `${id} must be hub-only`);
   }
 });

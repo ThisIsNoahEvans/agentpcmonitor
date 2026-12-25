@@ -8,7 +8,7 @@ import {
 } from './fmt.js';
 import { getForecasts } from './forecast.js';
 import { getPrefs, OVERVIEW_WIDGETS, setPref, subscribePrefs, toggleHideAccount, togglePinAccount } from './prefs.js';
-import { applyFleetDelta, attentionList, combinedAttention, fleetAttention, navMeta, normalizePCs, renderScopeView, scopedPCs } from './pcs.js';
+import { applyFleetDelta, attentionList, combinedAttention, fleetAttention, navMeta, normalizePCs, renderScopeView, scopedPCs, scopedRunners } from './pcs.js';
 import { configurePCs, getActiveTab, getScope, isMulti, selectScope, setSubSeverity } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -616,8 +616,9 @@ function renderRunners(rd, force = false) {
   if (!force && renderedRevs.runners === revs.runners) return;
   renderedRevs.runners = revs.runners;
 
-  const { runners, summary, alerts } = rd;
-  const multiHost = runners.some(r => r.host);
+  const scope = getScope();
+  const { runners, summary, alerts } = scopedRunners(rd, scope);
+  const multiHost = (scope === 'all' || scope === 'local') && runners.some(r => r.host);
   const hostHeading = (r, i, list) => multiHost && (!i || list[i - 1].host !== r.host)
     ? `<h3 class="runner-host">${esc(r.host || 'This PC')}</h3>` : '';
   const counts = `${summary.busy}/${summary.active} busy${summary.standby ? ` · ${summary.standby} on standby` : ''}${summary.down ? ` · ${summary.down} offline` : ''}`;
@@ -662,7 +663,7 @@ function renderRunners(rd, force = false) {
     if (runnersFilter === 'busy') list = runners.filter((r) => r.busy);
     else if (runnersFilter === 'issues') list = runners.filter(runnerIssue);
 
-    const canAct = actionsEnabled();
+    const canAct = scope === 'local' && actionsEnabled();
     setHtml($('runners-grid'), list.length
       ? list.map((r, i) => {
           const st = r.state;
@@ -1085,7 +1086,7 @@ function inspectRunner(name) {
   const r = snap?.runners?.runners?.find((x) => x.name === name);
   if (!r) return;
   const st = r.state;
-  const canAct = actionsEnabled() && r.service?.unit;
+  const canAct = getScope() === 'local' && actionsEnabled() && r.service?.unit;
   openInspector(r.name, `
     <div class="kv-grid">
       <div class="kv"><span>Status</span><b><span class="tag ${st === 'down' ? 'bad' : st === 'busy' ? 'accent' : st === 'standby' ? '' : 'ok'}">${st}</span></b></div>
@@ -1153,13 +1154,13 @@ function renderNow() {
 
   renderNavAndAttention(s);
   renderScopeSection(s);
+  renderRunners(s.runners, timeTick);
   renderFleetSlots(s);
   // Hub panels render only while the hub is in scope; elsewhere they stay hidden and inert.
   if (getScope() !== 'local') return;
   renderHero(s);
   renderSensors(s);
   renderLimits(s.limits, timeTick);
-  renderRunners(s.runners, timeTick);
   renderT3(s.t3);
   renderProcs();
   renderStorage(s.storage, s.docker);

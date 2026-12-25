@@ -486,6 +486,23 @@ function peerThreads(pc, now) {
 
 const OVERVIEW_ROWS = new Set(['Processor', 'Logical cores', 'Memory', 'Battery', 'Uptime', 'Last sample']);
 
+export function scopedRunners(data, scope) {
+  // Preserve the hub's combined view, including installations with runner-only peers.
+  if (scope === 'local' || scope === 'all') return data;
+  const runners = data.runners.filter(r => r.pcId === scope);
+  const names = new Set(runners.map(r => r.name));
+  const alerts = data.alerts.filter(a => a.pcId === scope || names.has(a.runner));
+  const summary = {
+    total: runners.length,
+    active: runners.filter(r => r.service.active).length,
+    busy: runners.filter(r => r.busy).length,
+    standby: runners.filter(r => r.state === 'standby').length,
+    down: runners.filter(r => r.state === 'down').length,
+    totalWorkBytes: runners.reduce((sum, r) => sum + r.workBytes, 0),
+  };
+  return { runners, alerts, summary };
+}
+
 function peerView(view, pc, snapshot, now) {
   const head = peerHeader(pc, now);
   if (!pc.seen && pc.status !== 'online') return head;
@@ -509,7 +526,11 @@ function peerView(view, pc, snapshot, now) {
       + section('Top processes', procs ? `<ul class="fv-list">${procs}</ul>` : unavailable('Processes', pc));
   }
   const attention = fleetAttention([pc], snapshot);
-  return head + `<div class="fv-meters">${meter('CPU', live ? pc.cpu : null)}${meter('Memory', live ? pct(pc.memory?.used, pc.memory?.total) : null)}${meter('Disk', live ? pct(pc.disk?.used, pc.disk?.total) : null)}</div>`
+  const rows = snapshot?.runners?.runners?.filter(r => r.pcId === pc.id) || [];
+  const link = rows.length
+    ? `<button type="button" class="btn" data-goto="machine" data-goto-sub="runners">GitHub runners · ${rows.length} total · ${rows.filter(r => r.busy).length} busy</button>`
+    : '';
+  return head + link + `<div class="fv-meters">${meter('CPU', live ? pc.cpu : null)}${meter('Memory', live ? pct(pc.memory?.used, pc.memory?.total) : null)}${meter('Disk', live ? pct(pc.disk?.used, pc.disk?.total) : null)}</div>`
     + section('Needs attention', attentionList(attention))
     + `<div class="pc-split">${section('T3 threads', peerThreads(pc, now))}${section(live ? 'System' : 'Last known system', dl(machineRows(pc, now).filter(([k]) => OVERVIEW_ROWS.has(k))))}</div>`;
 }
