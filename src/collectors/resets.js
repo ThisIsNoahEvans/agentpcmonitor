@@ -23,6 +23,24 @@ export function resetOptions(acc, { resetCredits: credits, windows }, now = Date
 export function listResets(limits, now = Date.now()) {
   return (limits?.accounts || []).flatMap(a => a.stale ? [] :
     (a.resets || []).filter(r => !r.expiresAt || Date.parse(r.expiresAt) > now)
-      .map(r => ({ accountId: a.id, account: a.label, provider: a.provider, ...r })))
+      .map(r => ({ accountId: a.id, account: a.label, provider: a.provider, verified: !a.resetUnverified, ...r })))
     .sort((a, b) => (Date.parse(a.expiresAt) || Infinity) - (Date.parse(b.expiresAt) || Infinity));
+}
+
+// Claude includes banked grants only when the usage request asks for them.
+// Missing data is not an authoritative zero.
+export function claudeCredits(program, now = Date.now()) {
+  if (program?.eligible === false) return { availableCount: 0, options: [] };
+  if (program?.eligible !== true || !Array.isArray(program.grants)) return null;
+  const options = [];
+  for (const grant of program.grants) {
+    if (!grant?.usable_now || grant.paused || typeof grant.id !== 'string' || !grant.id ||
+        !Number.isSafeInteger(grant.resets_left) || grant.resets_left < 1 ||
+        (grant.ends_at != null && !(Date.parse(grant.ends_at) > now))) continue;
+    const labels = { session: '5-hour reset', weekly: 'Weekly reset', full: 'Full reset' };
+    const label = grant.gives_back_weekly ? 'Fable reset' : Object.hasOwn(labels, grant.type) ? labels[grant.type] : 'Claude reset';
+    options.push({ creditId: grant.id, label, expiresAt: grant.ends_at ? new Date(grant.ends_at).toISOString() : null,
+      availableCount: grant.resets_left });
+  }
+  return { availableCount: options.reduce((n, o) => n + o.availableCount, 0), options };
 }

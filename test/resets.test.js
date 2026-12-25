@@ -68,3 +68,53 @@ test('only one caller spends a grant, including across restarts and ambiguous re
   assert.equal(await redeem(args, 'bot'), 'unknown');
   assert.equal(await make()(args, 'bot'), 'duplicate');
 });
+
+import { pollAccount } from '../src/collectors/limits.js';
+import { claudeCredits } from '../src/collectors/resets.js';
+
+test('Claude grants survive omitted fields and throttling, but never an explicit zero or identity change', async t => {
+  const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'reset-cache-'));
+  t.after(() => fs.rm(cacheDir, { recursive: true, force: true }));
+  const acc = { id: 'claude', kind: 'claude', provider: 'Claude' };
+  const usageLimits = { checkedAt: new Date().toISOString(), windows: [{ kind: 'session', usedPercent: 100 }] };
+  const state = new Map(), grants = new Map(), backoffMap = new Map();
+  let calls = 0;
+  const readClaude = async () => {
+    calls++;
+    throw Object.assign(Error('throttled'), { rateLimited: true });
+  };
+  async function poll(resetCredits, email = 'one', cacheOnly = false) {
+    await fs.writeFile(path.join(cacheDir, 'claude.json'), JSON.stringify({ auth: { email }, usageLimits: { ...usageLimits, resetCredits } }));
+    await pollAccount(acc, { cacheDir, state, grants, backoffMap, readClaude, cacheOnly });
+    return state.get(acc.id);
+  }
+  const credit = { availableCount: 1, nextCreditId: 'private' };
+  const first = await poll(credit, 'one', true);
+  assert.equal(calls, 0);
+  const next = await poll();
+  assert.equal(next.stale, false);
+  assert.equal(next.resetUnverified, true);
+  assert.deepEqual(next.resets, first.resets);
+  assert.equal(listResets({ accounts: [next] })[0].verified, false);
+  assert.deepEqual((await poll(undefined, 'two')).resets, []);
+  assert.equal(calls, 1);
+  await poll(credit);
+  assert.deepEqual((await poll({ availableCount: 0 })).resets, []);
+  assert.deepEqual((await poll()).resets, []);
+});
+
+test('direct Claude usage fallback reads only eligible, active grants without exposing provider IDs', async t => {
+  const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'reset-cache-'));
+  t.after(() => fs.rm(cacheDir, { recursive: true, force: true }));
+  const acc = { id: 'claude', kind: 'claude' };
+  const state = new Map();
+  const grant = { usable_now: true, id: 'private', type: 'full', resets_left: 1 };
+  const resetCredits = claudeCredits({ eligible: true, grants: [grant, { ...grant, paused: true },
+    { ...grant, usable_now: false }, { ...grant, ends_at: '2000-01-01' }, { ...grant, resets_left: 0 }] });
+  await pollAccount(acc, { cacheDir, state, grants: new Map(), backoffMap: new Map(),
+    readClaude: async () => ({ sessionUsedPct: 100, resetCredits }) });
+  const result = state.get(acc.id);
+  assert.equal(result.resetCreditsAvailable, 1);
+  assert.equal(result.resets[0].label, 'Full reset');
+  assert.ok(!JSON.stringify(result).includes('private'));
+});
