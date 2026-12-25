@@ -66,6 +66,16 @@ test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots
 
     const v = { authorization: `Bearer ${viewerKey}` };
     const a = { authorization: `Bearer ${adminKey}` };
+    const mcp = (message, headers = {}) => call('/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...v, ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+    });
+    assert.equal((await call('/mcp', { headers: v })).status, 405);
+    assert.equal((await mcp({ id: 1, method: 'ping' }, { authorization: 'Bearer apm_invalid' })).status, 401);
+    assert.equal((await mcp({ id: 1, method: 'ping' }, { origin: 'https://other.invalid' })).status, 403);
+    assert.equal((await mcp({ method: 'notifications/initialized' })).status, 202);
+    const machines = await (await mcp({ id: 2, method: 'tools/call', params: { name: 'list_machines' } })).json();
+    assert.equal(JSON.parse(machines.result.content[0].text).data[0].id, 'local');
     const stats = await (await call('/api/stats', { headers: v })).json();
     assert.equal(stats.snapshot.pcs[0].id, 'local', 'pcs always includes local, even with no SSH peers');
     assert.equal(stats.snapshot.fleet.health.pcs, stats.snapshot.pcs.length);
@@ -83,6 +93,7 @@ test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots
 
     const login = await call('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: srv.base }, body: JSON.stringify({ key: viewerKey }) });
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await mcp({ id: 3, method: 'ping' }, { authorization: '', cookie, origin: srv.base })).status, 401);
     assert.equal((await call('/api/push/thresholds', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await call('/api/push/subscribe', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'no Origin');
     // Every fleet feature UI is served (as JS) after sign-in, and only after it.
@@ -110,4 +121,32 @@ test('the shell can load every fleet UI: server routes and service-worker cache 
     await readFile(path.join(root, 'src/public', `fleet-${name}.js`)); // exists
     assert.ok(sw.includes(`'/fleet-${name}.js'`), `sw.js caches /fleet-${name}.js`);
   }
+});
+
+test('stdio bridge forwards authenticated requests and keeps notifications silent', { skip: linuxServerSkipReason() }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'apm-stdio-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = [];
+  cli(['keys', 'add', '--role', 'viewer'], { dir, print: s => out.push(s) });
+  const key = /apm_[0-9a-f]{12}_\S+/.exec(out[0])[0];
+  const srv = await boot({ HOME: dir, APM_DATA_DIR: dir, T3CODE_HOME: path.join(dir, '.t3') });
+  t.after(srv.stop);
+  const bridge = spawn(process.execPath, ['src/mcp/stdio.js'], {
+    cwd: root, env: { ...process.env, APM_MCP_HOST: srv.base, APM_MCP_KEY: key },
+  });
+  const messages = [
+    { id: 0, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    { method: 'notifications/initialized' },
+    { id: 1, method: 'tools/list' },
+    { id: 2, method: 'tools/call', params: { name: 'alerts' } },
+  ];
+  bridge.stdin.end(messages.map(m => JSON.stringify({ jsonrpc: '2.0', ...m })).join('\n') + '\n');
+  let text = '';
+  for await (const chunk of bridge.stdout) text += chunk;
+  assert.ok(!text.includes(key));
+  const replies = text.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(replies.map(r => r.id), [0, 1, 2]);
+  assert.equal(replies[0].result.protocolVersion, '2025-03-26');
+  assert.ok(replies[1].result.tools.some(t => t.name === 'ai_accounts'));
+  assert.ok(Array.isArray(JSON.parse(replies[2].result.content[0].text).data.alerts));
 });

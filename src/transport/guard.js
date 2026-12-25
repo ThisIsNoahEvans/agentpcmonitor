@@ -11,7 +11,7 @@ const PUBLIC_EXACT = new Set(['/login', '/api/auth/login', '/api/auth/logout', '
 const PUBLIC_PREFIX = ['/icons/'];
 
 // POST routes any signed-in role may use. Everything else that changes state needs admin.
-const VIEWER_POST_EXACT = new Set(['/api/auth/logout', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/prefs',
+const VIEWER_POST_EXACT = new Set(['/mcp', '/api/auth/logout', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/prefs',
   '/api/push/snooze', '/api/push/test', '/api/push/test-digest']);
 // The module receives the role and must check it before mutating; /api/fleet/management is
 // additionally admin-only in index.js, and auth-off passes role 'viewer'.

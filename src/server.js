@@ -1,4 +1,5 @@
 import './env.js';
+import { dispatch, versions } from './mcp/server.js';
 import { createFleet } from './collectors/pcs.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -557,6 +558,45 @@ async function ensureFreshSnapshot(needActive = false) {
   }
 }
 
+const mcpSources = {
+  async snapshot() {
+    await ensureFreshSnapshot(true);
+    return latestSnapshot;
+  },
+  history: (metric, range) => metricsHistory.query(metric, range),
+  timeline: days => getTimeline(days * 86_400_000),
+  worktrees: collectWorktrees,
+  alerts: async () => (await notifier.handle('GET', '/api/alerts'))[1],
+};
+
+async function handleMcp(req, res) {
+  if (req.apmIdentity?.via !== 'bearer') {
+    res.setHeader('WWW-Authenticate', 'Bearer');
+    return sendJson(req, res, 401, { error: 'Dashboard bearer key required' });
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(405, { Allow: 'POST' });
+    return res.end();
+  }
+  const version = req.headers['mcp-protocol-version'];
+  if (version && !versions.includes(version)) return sendJson(req, res, 400, { error: 'Unsupported MCP version' });
+  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+    return sendJson(req, res, 415, { error: 'Send JSON' });
+  }
+  let message;
+  try {
+    message = await readJsonBody(req);
+  } catch {
+    return sendJson(req, res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON or body too large' } });
+  }
+  const reply = await dispatch(message, mcpSources);
+  if (!reply) {
+    res.writeHead(202);
+    return res.end();
+  }
+  return sendJson(req, res, reply.error?.code === -32600 ? 400 : 200, reply);
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
@@ -565,6 +605,7 @@ async function handleRequest(req, res) {
 
   // Sign-in, role and same-origin checks for everything (see src/transport/guard.js).
   if (transport.gate(req, res, url)) return;
+  if (pathname === '/mcp') return handleMcp(req, res);
 
   if (isGetOrHead && STATIC_FILES.has(pathname)) {
     return serveStatic(req, res, pathname, headOnly);
