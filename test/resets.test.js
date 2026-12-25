@@ -118,3 +118,11 @@ test('direct Claude usage fallback reads only eligible, active grants without ex
   assert.equal(result.resets[0].label, 'Full reset');
   assert.ok(!JSON.stringify(result).includes('private'));
 });
+
+test('MCP reports unavailable balances separately from an empty reset list', async () => {
+  const snapshot = () => ({ limits: { accounts: [{ id: 'one', resetUnverified: true, note: 'throttled' }] } });
+  const reply = await dispatch({ id: 1, jsonrpc: '2.0', method: 'tools/call', params: { name: 'list_limit_resets' } }, { snapshot });
+  const result = JSON.parse(reply.result.content[0].text);
+  assert.deepEqual(result.data, []);
+  assert.deepEqual(result.unverifiedAccounts, [{ accountId: 'one', reason: 'throttled' }]);
+});
