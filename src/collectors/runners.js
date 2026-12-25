@@ -541,7 +541,8 @@ export function summarizeRunners(local, { rows, unavailable }) {
     names.add(row.name);
     runners.push(row);
   }
-  const alerts = unavailable.map(host => ({
+  const alerts = unavailable.map(({ host, pcId }) => ({
+    pcId,
     severity: 'warn', message: 'Runner data unavailable or stale for ' + host,
   }));
   let activeCount = 0;

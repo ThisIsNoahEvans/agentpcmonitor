@@ -26,7 +26,7 @@ export const SUBS = {
   ],
   machine: [
     { id: 'system', label: 'System' },
-    { id: 'runners', label: 'Runners', on: ['local'] },
+    { id: 'runners', label: 'Runners' },
     { id: 'worktrees', label: 'Worktrees', on: ['local'] },
     { id: 'services', label: 'Services' },
     { id: 'history', label: 'History' },
@@ -190,7 +190,7 @@ export function selectTab(name, { focus = false, persist = true, highlight = nul
   current = name;
   if (scope) requestedScope = scope;
   if (sub) requestedSub[name] = sub;
-  // Drilldowns into hub-only panels (runners, cleanup…) switch to the hub's scope.
+  // Drilldowns into hub-only panels (cleanup…) switch to the hub's scope.
   if (highlight && getScope() !== 'local' && pcs.some((p) => p.id === 'local')) {
     let target = null;
     try { target = document.getElementById(highlight) || document.querySelector(highlight); } catch {}
