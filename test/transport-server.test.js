@@ -122,3 +122,31 @@ test('the shell can load every fleet UI: server routes and service-worker cache 
     assert.ok(sw.includes(`'/fleet-${name}.js'`), `sw.js caches /fleet-${name}.js`);
   }
 });
+
+test('stdio bridge forwards authenticated requests and keeps notifications silent', { skip: linuxServerSkipReason() }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'apm-stdio-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = [];
+  cli(['keys', 'add', '--role', 'viewer'], { dir, print: s => out.push(s) });
+  const key = /apm_[0-9a-f]{12}_\S+/.exec(out[0])[0];
+  const srv = await boot({ HOME: dir, APM_DATA_DIR: dir, T3CODE_HOME: path.join(dir, '.t3') });
+  t.after(srv.stop);
+  const bridge = spawn(process.execPath, ['src/mcp/stdio.js'], {
+    cwd: root, env: { ...process.env, APM_MCP_HOST: srv.base, APM_MCP_KEY: key },
+  });
+  const messages = [
+    { id: 0, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    { method: 'notifications/initialized' },
+    { id: 1, method: 'tools/list' },
+    { id: 2, method: 'tools/call', params: { name: 'alerts' } },
+  ];
+  bridge.stdin.end(messages.map(m => JSON.stringify({ jsonrpc: '2.0', ...m })).join('\n') + '\n');
+  let text = '';
+  for await (const chunk of bridge.stdout) text += chunk;
+  assert.ok(!text.includes(key));
+  const replies = text.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(replies.map(r => r.id), [0, 1, 2]);
+  assert.equal(replies[0].result.protocolVersion, '2025-03-26');
+  assert.ok(replies[1].result.tools.some(t => t.name === 'ai_accounts'));
+  assert.ok(Array.isArray(JSON.parse(replies[2].result.content[0].text).data.alerts));
+});
