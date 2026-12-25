@@ -4,7 +4,7 @@ import { checkHostUrl } from '../transport/companion.js';
 
 async function main() {
   const key = process.env.APM_MCP_KEY?.trim();
-  if (!key) throw new Error('Set APM_MCP_KEY to a dashboard viewer key');
+  if (!key) throw new Error('Set APM_MCP_KEY to a viewer or reset key');
   const url = checkHostUrl(process.env.APM_MCP_HOST || 'http://127.0.0.1:3780') + '/mcp';
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const write = message => process.stdout.write(JSON.stringify(message) + '\n');
@@ -26,7 +26,7 @@ async function main() {
       };
       if (version) headers['mcp-protocol-version'] = version;
       const response = await fetch(url, {
-        method: 'POST', headers, body: line, redirect: 'error', signal: AbortSignal.timeout(30_000),
+        method: 'POST', headers, body: line, redirect: 'error', signal: AbortSignal.timeout(message?.params?.name === 'redeem_limit_reset' ? 75_000 : 30_000),
       });
       if (response.status === 202) continue;
       const reply = await response.json();
