@@ -466,6 +466,14 @@ function fullLimitRow(a, mode, pins, fMap) {
     </div>`;
   };
 
+  const banked = (a.resets || []).filter(r => !r.expiresAt || Date.parse(r.expiresAt) > Date.now()).map(r => {
+    const expiry = r.expiresAt ? ' · expires ' + resetIn(r.expiresAt) : '';
+    const canUse = resetAdmin && !a.stale && !pendingResets.has(r.ref);
+    return `<div class="lt-sub banked-reset"><span>${r.availableCount} × ${esc(r.label)}${esc(expiry)}</span>
+      ${canUse ? `<button class="btn" type="button" data-reset="${esc(r.ref)}" aria-label="Use reset for ${esc(a.label)}">Use reset</button>` : ''}
+    </div>`;
+  }).join('');
+
   const extraNote = a.note
     ? `<div class="lt-sub"><span>${a.stale && a.updatedAt ? `${ago(a.updatedAt)} · ` : ''}${esc(a.note)}</span></div>`
     : '';
@@ -474,6 +482,7 @@ function fullLimitRow(a, mode, pins, fMap) {
     ${name}
     ${winCell(a.sessionUsedPct, a.sessionLabel || '5-hour', a.sessionResetsAt, 'session')}
     ${winCell(a.weeklyUsedPct, a.weeklyLabel || 'Weekly', a.weeklyResetsAt, 'weekly')}
+    ${banked}
     ${extraNote}
   </div>`;
 }
@@ -1311,6 +1320,49 @@ function ensureHubScope() {
   if (isMulti() && getScope() !== 'local') selectScope('local');
 }
 
+let resetAdmin = false;
+const pendingResets = new Set();
+fetch('/api/auth/session').then(r => r.json()).then(session => {
+  resetAdmin = session.authenticated && session.role === 'admin';
+  if (resetAdmin && snap?.limits) renderLimits(snap.limits, true);
+}).catch(() => {});
+
+async function useReset(ref) {
+  const account = snap?.limits?.accounts?.find(a => a.resets?.some(r => r.ref === ref));
+  if (!resetAdmin || !account || account.stale || pendingResets.has(ref)) return;
+  const reset = account.resets.find(r => r.ref === ref);
+  const ok = await confirmDialog({
+    title: `Use a reset for ${account.label}?`,
+    body: `${reset.description || reset.label} This spends one banked reset and cannot be undone.`,
+    okLabel: 'Use reset',
+  });
+  if (!ok) return;
+  pendingResets.add(ref);
+  renderLimits(snap.limits, true);
+  let outcome;
+  try {
+    const response = await fetch('/api/limits/redeem', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountId: account.id, ref }),
+    });
+    outcome = (await response.json()).outcome;
+  } catch { /* A lost response can still mean a spent credit. */ }
+  if (outcome === 'reset') return toast(`Reset used for ${account.label}. Limits will refresh shortly.`);
+  if (['nothingToReset', 'unavailable', 'busy'].includes(outcome)) {
+    pendingResets.delete(ref);
+    renderLimits(snap.limits, true);
+  }
+  const messages = {
+    nothingToReset: 'No usage window is eligible yet.',
+    unavailable: 'Could not connect to T3.',
+    busy: 'A reset is in progress for this account.',
+    stale: 'This reset is no longer available. Refresh limits.',
+    noCredit: 'No reset is available.',
+    alreadyRedeemed: 'This reset has already been used.',
+  };
+  toast(messages[outcome] || 'Check provider usage before trying again. This reset may already have been used.', true);
+}
+
 export async function refreshLimitsAction() {
   ensureHubScope();
   const b = $('btn-refresh-limits');
@@ -1423,6 +1475,8 @@ document.addEventListener('click', (e) => {
     setPref('limitsMode', modeBtn.dataset.mode);
     return;
   }
+  const resetButton = e.target.closest?.('[data-reset]');
+  if (resetButton) return void useReset(resetButton.dataset.reset);
   const pinBtn = e.target.closest?.('[data-pin-acct]');
   if (pinBtn) {
     e.stopPropagation();
