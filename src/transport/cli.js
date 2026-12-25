@@ -8,7 +8,7 @@ import { DATA_DIR } from '../notify/store.js';
 import { createAuthStore } from './auth.js';
 
 const USAGE = `Usage: node src/transport/cli.js <command>
-  keys add --role admin|viewer --label NAME   Create a dashboard key (shown once)
+  keys add --role admin|viewer|reset --label NAME   Create a dashboard key (shown once)
   keys list                                   List keys (no secrets)
   keys revoke ID                              Revoke a key and sign out its browsers
   pair [--label NAME] [--minutes 10]          Create a one-time companion pairing code

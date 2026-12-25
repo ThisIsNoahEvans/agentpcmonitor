@@ -108,6 +108,17 @@ export async function createNotifier({ onAlerts } = {}) {
   const digestTimer = setInterval(() => digestTick().catch((err) => console.error(`[digest] ${err.message}`)), DIGEST_CHECK_MS);
   digestTimer.unref();
 
+  function publish(alerts) {
+    const now = Date.now();
+    // Alerts every interested device is snoozed for are kept, marked suppressed.
+    const { perDevice, recorded } = planDelivery(devices, alerts, now);
+    history.unshift(...recorded);
+    history.length = Math.min(history.length, MAX_HISTORY);
+    writeJson('alerts.json', history);
+    onAlerts?.({ alerts: history, categories: CATEGORIES });
+    dispatch(perDevice).catch((err) => console.error(`[push] ${err.message}`));
+  }
+
   async function observe(snapshot) {
     diskUsedBytes = (snapshot.storage?.filesystems || []).find((f) => f.mount === '/')?.usedBytes ?? diskUsedBytes;
     if (busy) return;
@@ -123,13 +134,7 @@ export async function createNotifier({ onAlerts } = {}) {
       const alerts = engine.evaluate(snapshot, agentEvents, { now, bootId });
       if (engine.takeDirty()) writeJson('alert-state.json', engine.state);
       if (!alerts.length) return;
-      // Alerts every interested device is snoozed for are kept, marked suppressed.
-      const { perDevice, recorded } = planDelivery(devices, alerts, now);
-      history.unshift(...recorded);
-      history.length = Math.min(history.length, MAX_HISTORY);
-      writeJson('alerts.json', history);
-      onAlerts?.({ alerts: history, categories: CATEGORIES });
-      dispatch(perDevice).catch((err) => console.error(`[push] ${err.message}`));
+      publish(alerts);
     } finally {
       busy = false;
     }
@@ -219,5 +224,5 @@ export async function createNotifier({ onAlerts } = {}) {
     return null;
   }
 
-  return { observe, handle, digestTick, close: () => { clearInterval(digestTimer); registerLegacyDigest(null); closeAgentEventsDb(); } };
+  return { publish, observe, handle, digestTick, close: () => { clearInterval(digestTimer); registerLegacyDigest(null); closeAgentEventsDb(); } };
 }

@@ -215,7 +215,7 @@ export async function createTransport({
     if (pathname === '/api/auth/keys' && method === 'POST') {
       const who = requireManager(req);
       const b = await body(req);
-      if (!ROLES.includes(b.role)) throw new HttpError(400, 'Role must be admin or viewer');
+      if (!ROLES.includes(b.role)) throw new HttpError(400, 'Role must be admin, viewer or reset');
       let created;
       try { created = auth.createKey({ role: b.role, label: b.label }); } catch (err) { throw new HttpError(400, err.message); }
       audit({ event: 'key-create', keyId: created.id, role: created.role, by: who.keyId });
@@ -309,7 +309,7 @@ export async function createTransport({
       // With auth off nobody is signed in, so modules get at most 'viewer'. Management can act on
       // this host directly (and wake other PCs), so it needs a signed-in admin before dispatch.
       const signedIn = ['cookie', 'bearer', 'access'].includes(id.via);
-      const role = signedIn ? id.role : 'viewer';
+      const role = signedIn && id.role === 'admin' ? 'admin' : 'viewer';
       if (ADMIN_ONLY_FLEET.has(name) && !(signedIn && role === 'admin')) {
         throw new HttpError(403, signedIn ? 'Admin role required' : 'Sign in as an admin first (create a key with node src/transport/cli.js keys add --role admin)');
       }

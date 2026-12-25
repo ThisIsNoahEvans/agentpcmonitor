@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const ROLES = ['admin', 'viewer'];
+export const ROLES = ['admin', 'viewer', 'reset'];
 export const SESSION_TTL_MS = 30 * 86_400_000;
 export const PAIRING_TTL_MS = 10 * 60_000;
 const MAX_PAIRING_TTL_MS = 60 * 60_000;
