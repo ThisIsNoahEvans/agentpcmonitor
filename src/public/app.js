@@ -468,8 +468,8 @@ function fullLimitRow(a, mode, pins, fMap) {
 
   const banked = (a.resets || []).filter(r => !r.expiresAt || Date.parse(r.expiresAt) > Date.now()).map(r => {
     const expiry = r.expiresAt ? ' · expires ' + resetIn(r.expiresAt) : '';
-    const canUse = resetAdmin && !a.stale && !pendingResets.has(r.ref);
-    return `<div class="lt-sub banked-reset"><span>${r.availableCount} × ${esc(r.label)}${esc(expiry)}</span>
+    const canUse = resetAdmin && !a.stale && r.redeemable && !pendingResets.has(r.ref);
+    return `<div class="lt-sub banked-reset"><span>${r.availableCount} × ${esc(r.label)}${esc(expiry)}${r.redeemable ? '' : ' · waiting for T3'}</span>
       ${canUse ? `<button class="btn" type="button" data-reset="${esc(r.ref)}" aria-label="Use reset for ${esc(a.label)}">Use reset</button>` : ''}
     </div>`;
   }).join('');
@@ -1352,7 +1352,7 @@ async function useReset(ref) {
     outcome = (await response.json()).outcome;
   } catch { /* A lost response can still mean a spent credit. */ }
   if (outcome === 'reset') return toast(`Reset used for ${account.label}. Limits will refresh shortly.`);
-  if (['nothingToReset', 'unavailable', 'busy'].includes(outcome)) {
+  if (['nothingToReset', 'unavailable', 'busy', 'noCredit', 'stale'].includes(outcome)) {
     pendingResets.delete(ref);
     renderLimits(snap.limits, true);
   }
@@ -1361,7 +1361,7 @@ async function useReset(ref) {
     unavailable: 'Could not connect to T3.',
     busy: 'A reset is in progress for this account.',
     stale: 'This reset is no longer available. Refresh limits.',
-    noCredit: 'No reset is available.',
+    noCredit: 'No reset was spent. Wait for T3 to confirm availability before retrying.',
     alreadyRedeemed: 'This reset has already been used.',
   };
   toast(messages[outcome] || 'Check provider usage before trying again. This reset may already have been used.', true);

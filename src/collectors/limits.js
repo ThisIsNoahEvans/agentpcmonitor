@@ -66,6 +66,16 @@ function clampPct(v) {
 export const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
 const T3_CACHE_DIR = path.join(T3_HOME, 'caches');
 const T3_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+// T3's Claude driver checks the current snapshot for the exact grant ID
+// before contacting Claude. A last-known balance alone cannot be spent.
+export function t3Options(acc, raw, now = Date.now()) {
+  return resetOptions(acc, raw.usageLimits, now).map(option => {
+    const redeemable = acc.kind !== 'claude' || Boolean(raw.version &&
+      raw.usageLimits.resetCredits?.options?.some(o => o.creditId === option.creditId));
+    return { ...option, reset: { ...option.reset, redeemable } };
+  });
+}
+
 export function parseT3Usage(d, acc, now = Date.now()) {
   if (!d || d.auth?.status === 'unauthenticated') return null;
   const ul = d.usageLimits;
@@ -91,7 +101,7 @@ export function parseT3Usage(d, acc, now = Date.now()) {
     ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
     ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
     ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null,
-      resets: resetOptions(acc, ul, now).map(o => o.reset), } : {}),
+      resets: t3Options(acc, d, now).map(o => o.reset), } : {}),
   };
 }
 
@@ -251,7 +261,14 @@ export async function pollAccount(acc, {
   const rawCache = await readT3CacheRaw(acc, cacheDir);
   const cached = parseT3Usage(rawCache, acc, ts);
   if (cacheOnly && rawCache?.auth?.status !== 'unauthenticated' &&
-      (!cached || rawCache.usageLimits.resetCredits?.availableCount == null)) return;
+      (!cached || rawCache.usageLimits.resetCredits?.availableCount == null)) {
+    if (prev?.resets?.some(r => r.redeemable)) {
+      state.set(acc.id, { ...prev, resetUnverified: true, resetCreditsAvailable: null,
+        resets: prev.resets.map(r => ({ ...r, redeemable: false })),
+        note: 'Last known resets. Waiting for T3 to confirm availability.' });
+    }
+    return;
+  }
   if (!cached && bo && ts < bo.nextAt && rawCache?.auth?.status !== 'unauthenticated') return; // still backing off after a 429
   try {
     let metrics;
@@ -267,7 +284,7 @@ export async function pollAccount(acc, {
         metrics = cached || usage;
       } else metrics = cached;
       const options = rememberGrants(acc, rawCache, credits, ts, grants);
-      metrics.resets = options.map(o => o.reset);
+      metrics.resets = cached?.resets ?? options.map(o => ({ ...o.reset, redeemable: false }));
       metrics.resetCreditsAvailable = credits?.availableCount ?? null;
       if (credits?.availableCount == null) {
         metrics.resetUnverified = true;
@@ -285,7 +302,7 @@ export async function pollAccount(acc, {
       note: metrics.note ?? null,
       updatedAt: ts,
     });
-    if (!metrics.resetUnverified || !bo || ts >= bo.nextAt) backoffMap.delete(acc.id);
+    if (!bo || ts >= bo.nextAt) backoffMap.delete(acc.id);
   } catch (err) {
     let note = err.message;
     if (err.rateLimited) {
@@ -296,7 +313,7 @@ export async function pollAccount(acc, {
     }
     if (cached && acc.kind === 'claude') {
       if (/HTTP 40[13]|missing credentials/.test(note)) grants.delete(acc.id);
-      const resets = rememberGrants(acc, rawCache, null, ts, grants).map(o => o.reset);
+      const resets = rememberGrants(acc, rawCache, null, ts, grants).map(o => ({ ...o.reset, redeemable: false }));
       state.set(acc.id, { ...baseFields(acc), ...cached, resets, resetUnverified: true,
         resetCreditsAvailable: null, updatedAt: ts, stale: false, status: cached.limitReached ? 'limited' : 'ok',
         note: (resets.length ? 'Last known resets. ' : 'Reset availability unknown. ') +
@@ -396,24 +413,7 @@ export async function resolveReset(accountId, ref) {
   const acc = (await getProviderAccounts({ strict: true })).find(a => a.id === accountId && a.usageAccess !== 'denied');
   if (!acc) return null;
   const raw = await readT3CacheRaw(acc);
-  const cached = parseT3Usage(raw, acc);
-  let options;
-  if (acc.kind === 'claude') {
-    if (raw?.auth?.status === 'unauthenticated') return null;
-    const credits = cached && raw.usageLimits.resetCredits;
-    options = rememberGrants(acc, raw, credits, Date.now(), lastGrants);
-    // T3 submits the exact grant ID. Claude checks eligibility before spending.
-    if (!cached) {
-      if (!options.some(o => o.reset.ref === ref)) return null;
-      if (Date.now() < backoff.get(acc.id)?.nextAt) return null;
-      const latest = await fetchClaude(acc, raw?.version).catch(() => null);
-      if (!latest?.resetCredits) return null;
-      options = rememberGrants(acc, raw, latest.resetCredits, Date.now(), lastGrants);
-    }
-  } else {
-    if (!cached) return null;
-    options = resetOptions(acc, raw.usageLimits);
-  }
-  const option = options.find(o => o.reset.ref === ref);
+  if (!parseT3Usage(raw, acc)) return null;
+  const option = t3Options(acc, raw).find(o => o.reset.redeemable && o.reset.ref === ref);
   return option && { ...option, label: acc.label };
 }
