@@ -100,7 +100,7 @@ function limitConditions(s, out, now = Date.now()) {
     });
     if (!a.updatedAt) continue;
 
-    for (const reset of a.stale ? [] : a.resets || []) {
+    for (const reset of a.stale || a.resetUnverified ? [] : a.resets || []) {
       const left = Date.parse(reset.expiresAt) - now;
       if (reset.expiresAt && !(left > 0)) continue;
       const expiring = left <= 24 * 3600_000;

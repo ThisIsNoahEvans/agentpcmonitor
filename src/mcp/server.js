@@ -63,7 +63,7 @@ tool('metric_history', 'Historical host readings for one metric. Defaults to one
 tool('run_timeline', 'T3 run timeline for the host, default 24 hours.',
   (_, { range }, sources) => sources.timeline(range === '7d' ? 7 : 1), { range: choice(['24h', '7d']) });
 tool('worktrees', 'Host git worktree inventory and resource usage.', (_, args, sources) => sources.worktrees());
-tool('list_limit_resets', 'Host banked resets, soonest expiry first. Check ai_accounts for usage. Eligibility is decided by the provider.',
+tool('list_limit_resets', 'Host banked resets, soonest expiry first. verified=false means last seen. unverifiedAccounts may have missing resets. Check ai_accounts for usage. Eligibility is decided by the provider.',
   snapshot => listResets(snapshot.limits));
 
 const redeemTool = {
@@ -154,6 +154,10 @@ export async function dispatch(message, sources) {
         if (data == null) return ok(failure('No reading for this machine or section. Check list_machines and collector availability.'));
         const result = page(JSON.parse(JSON.stringify(data, filter)), args);
         if (!result) return ok(failure('Invalid path or offset for this reading.'));
+        if (params.name === 'list_limit_resets') {
+          result.unverifiedAccounts = (snapshot.limits?.accounts || []).filter(a => a.resetUnverified)
+            .map(a => ({ accountId: a.id, account: a.label, reason: a.note }));
+        }
         const text = JSON.stringify({ sampledAt: snapshot.ts, ...result });
         return ok({ content: [{ type: 'text', text }] });
       } catch {
