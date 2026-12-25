@@ -35,7 +35,7 @@ export function createEngine(saved, { now = Date.now() } = {}) {
       dirty = true;
     }
 
-    for (const c of evaluateConditions(snapshot, { dockerSeen: state.dockerSeen })) {
+    for (const c of evaluateConditions(snapshot, { now, dockerSeen: state.dockerSeen })) {
       const active = state.active[c.key];
       if (active) {
         active.seenAt = now;

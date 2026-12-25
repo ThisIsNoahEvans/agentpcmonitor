@@ -1,3 +1,4 @@
+import { createRedeemer } from './actions/resets.js';
 import './env.js';
 import { dispatch, versions } from './mcp/server.js';
 import { createFleet } from './collectors/pcs.js';
@@ -558,6 +559,11 @@ async function ensureFreshSnapshot(needActive = false) {
   }
 }
 
+const redeemReset = createRedeemer({ notify: alert => {
+  notifier.publish([alert]);
+  refreshProviderLimits(true).catch(() => {});
+} });
+
 const mcpSources = {
   async snapshot() {
     await ensureFreshSnapshot(true);
@@ -589,7 +595,9 @@ async function handleMcp(req, res) {
   } catch {
     return sendJson(req, res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON or body too large' } });
   }
-  const reply = await dispatch(message, mcpSources);
+  const reply = await dispatch(message, req.apmIdentity.role === 'reset' ? {
+    ...mcpSources, redeem: args => redeemReset(args, req.apmIdentity.keyId),
+  } : mcpSources);
   if (!reply) {
     res.writeHead(202);
     return res.end();
@@ -701,6 +709,15 @@ async function handleRequest(req, res) {
 
   if (req.method === 'GET' && pathname === '/api/usage') {
     return sendJson(req, res, 200, collectUsage());
+  }
+
+  if (req.method === 'POST' && pathname === '/api/limits/redeem') {
+    const identity = req.apmIdentity;
+    if (identity?.role !== 'admin' || identity.via === 'off') return sendJson(req, res, 403, { error: 'Sign in as admin' });
+    let body;
+    try { body = await readJsonBody(req); } catch { return sendJson(req, res, 400, { error: 'Invalid JSON' }); }
+    const outcome = await redeemReset(body || {}, identity.keyId).catch(() => 'unknown');
+    return sendJson(req, res, outcome === 'reset' ? 200 : 409, { outcome });
   }
 
   if (req.method === 'POST' && pathname === '/api/limits/refresh') {
