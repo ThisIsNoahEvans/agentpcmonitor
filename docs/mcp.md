@@ -78,3 +78,7 @@ The service account needs a running local T3 with the provider reset RPC and the
 A fresh usage percentage can arrive without a reset balance. The monitor samples local T3 grants every 15 seconds and asks Claude for grant details during normal usage polling if needed. Throttled requests back off. The monitor can keep a previously observed grant in memory for up to an hour, subject to its expiration and account identity. A confirmed zero clears it.
 
 Check `unverifiedAccounts` in the response from `list_limit_resets`. If a listed reset has `verified: false`, it was seen recently but the current reading is incomplete. An empty list with an unverified account does not establish that it has no resets. T3 submits the specific Claude grant ID and Claude has the final decision on eligibility.
+
+### When T3 cannot confirm a grant
+
+Only submit a reset with `redeemable: true`. The monitor can see a Claude balance before T3 has the matching grant. It checks T3 again at submission. A stale listing or a `noCredit` response spends nothing. Wait for a fresh reading with the same account and a redeemable grant before deciding whether to retry. Each retry needs a new explicit request. Pending, unknown, already redeemed and successful attempts stay blocked.

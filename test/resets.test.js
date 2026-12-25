@@ -94,17 +94,21 @@ test('Claude grants survive omitted fields and throttling, but never an explicit
     throw Object.assign(Error('throttled'), { rateLimited: true });
   };
   async function poll(resetCredits, email = 'one', cacheOnly = false) {
-    await fs.writeFile(path.join(cacheDir, 'claude.json'), JSON.stringify({ auth: { email }, usageLimits: { ...usageLimits, resetCredits } }));
+    await fs.writeFile(path.join(cacheDir, 'claude.json'), JSON.stringify({ version: '1', auth: { email }, usageLimits: { ...usageLimits, resetCredits } }));
     await pollAccount(acc, { cacheDir, state, grants, backoffMap, readClaude, cacheOnly });
     return state.get(acc.id);
   }
-  const credit = { availableCount: 1, nextCreditId: 'private' };
+  const credit = { availableCount: 1, options: [{ creditId: 'private', availableCount: 1 }] };
   const first = await poll(credit, 'one', true);
   assert.equal(calls, 0);
   const next = await poll();
   assert.equal(next.stale, false);
   assert.equal(next.resetUnverified, true);
-  assert.deepEqual(next.resets, first.resets);
+  assert.equal(first.resets[0].redeemable, true);
+  assert.equal(next.resets[0].ref, first.resets[0].ref);
+  assert.equal(next.resets[0].redeemable, false);
+  assert.equal((await poll(credit, 'one', true)).resets[0].redeemable, true);
+  assert.equal((await poll(undefined, 'one', true)).resets[0].redeemable, false);
   assert.equal(listResets({ accounts: [next] })[0].verified, false);
   assert.deepEqual((await poll(undefined, 'two')).resets, []);
   assert.equal(calls, 1);
@@ -126,6 +130,7 @@ test('direct Claude usage fallback reads only eligible, active grants without ex
   const result = state.get(acc.id);
   assert.equal(result.resetCreditsAvailable, 1);
   assert.equal(result.resets[0].label, 'Full reset');
+  assert.equal(result.resets[0].redeemable, false);
   assert.ok(!JSON.stringify(result).includes('private'));
 });
 
@@ -135,4 +140,17 @@ test('MCP reports unavailable balances separately from an empty reset list', asy
   const result = JSON.parse(reply.result.content[0].text);
   assert.deepEqual(result.data, []);
   assert.deepEqual(result.unverifiedAccounts, [{ accountId: 'one', reason: 'throttled' }]);
+});
+
+test('only a current T3 Claude option with a driver version can be redeemed', () => {
+  const acc = { kind: 'claude', id: 'claudeAgent' };
+  const resetCredits = { availableCount: 1, nextCreditId: 'grant' };
+  const raw = { version: '1', usageLimits: { checkedAt: new Date().toISOString(),
+    windows: [{ kind: 'session', usedPercent: 100 }], resetCredits } };
+  const ready = () => parseT3Usage(raw, acc).resets[0].redeemable;
+  assert.equal(ready(), false);
+  resetCredits.options = [{ creditId: 'grant', availableCount: 1 }];
+  assert.equal(ready(), true);
+  delete raw.version;
+  assert.equal(ready(), false);
 });

@@ -23,7 +23,7 @@ export function resetOptions(acc, { resetCredits: credits, windows }, now = Date
 export function listResets(limits, now = Date.now()) {
   return (limits?.accounts || []).flatMap(a => a.stale ? [] :
     (a.resets || []).filter(r => !r.expiresAt || Date.parse(r.expiresAt) > now)
-      .map(r => ({ accountId: a.id, account: a.label, provider: a.provider, verified: !a.resetUnverified, ...r })))
+      .map(r => ({ accountId: a.id, account: a.label, provider: a.provider, ...r, verified: !a.resetUnverified, redeemable: r.redeemable === true && !a.resetUnverified })))
     .sort((a, b) => (Date.parse(a.expiresAt) || Infinity) - (Date.parse(b.expiresAt) || Infinity));
 }
 
