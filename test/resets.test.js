@@ -14,5 +14,5 @@ test('only live reset options are listed, in expiry order, without grant IDs', (
   assert.equal(listResets(limits, now).length, 1);
   assert.equal(listResets(limits, now + 3600000).length, 0);
   assert.ok(!JSON.stringify(account).includes('private-grant'));
-  assert.ok(evaluateConditions({ limits }, { now }).some(c => c.key.endsWith(':expiry')));
+  assert.ok(evaluateConditions({ limits, system: { cpu: { loadAvg: [] }, memory: {} }, hardware: { gpu: {} }, t3: { service: {} }, storage: { filesystems: [] }, runners: { runners: [] }, docker: {} }, { now }).some(c => c.key.endsWith(':expiry')));
 });
