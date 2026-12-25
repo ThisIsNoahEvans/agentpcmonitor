@@ -41,7 +41,7 @@ export function requiredRole(method, pathname) {
   return 'admin';
 }
 
-const rank = { viewer: 1, admin: 2 };
+const rank = { viewer: 1, reset: 1, admin: 2 };
 export const roleAllows = (have, need) => (rank[have] || 0) >= (rank[need] || 99);
 
 /**

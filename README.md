@@ -16,7 +16,7 @@ It is built around [T3 Code](https://t3.codes): it reads T3's state to show acti
 - **Power draw:** GPU watts from `nvidia-smi` and CPU package watts from RAPL, shown on the CPU and GPU cards (no cost estimates). See [Power draw](#power-draw).
 - **T3 Code:** active agents, worktrees and their resource use.
 - **Usage by project:** per-project tokens across Claude, Codex, Antigravity, OpenCode and Cursor for today and the last 7 days, with a weekly trend (once there is a prior week) and optional budget alerts. T3 itself stores no token or cost totals, so this reads each supported provider's local session logs and maps their working directories to a T3 project, worktrees included. See [Usage sources and limitations](#usage-sources-and-limitations). Cost is shown only if you set `USAGE_COST_PER_MTOK`.
-- **AI limits:** usage and reset windows for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
+- **AI limits:** usage, reset windows and available banked resets for Claude, Codex, Cursor, Grok and other T3 providers, read from T3's cache.
 - **GitHub Actions:** self-hosted runner status, running jobs and `_work` sizes. A runner whose systemd unit is disabled at boot and stopped cleanly is shown as on standby (an autoscaler starts it when needed), not as down.
 - **Docker:** container counts, health and `docker system df`.
 - **Storage:** directory breakdown and a safe, scheduled cleanup of build caches and stale temp files.
@@ -46,7 +46,7 @@ Every setting is documented in [`.env.example`](.env.example).
 
 ### Connect Grok or another MCP client
 
-[Set up read-only MCP access](docs/mcp.md) with a dashboard viewer key. Query machines, GitHub runners, AI account limits, usage, history and alerts over Streamable HTTP at `/mcp` or through the bundled stdio bridge.
+[Set up MCP access](docs/mcp.md) with a viewer key for read-only access or a reset key to spend banked AI resets. Query machines, GitHub runners, AI account limits, usage, history and alerts over Streamable HTTP at `/mcp` or through the bundled stdio bridge.
 
 ### Compare agent PCs
 
@@ -184,6 +184,7 @@ npm test
 
 - `GET /api/usage` — per-project token usage (refreshed about once a minute)
 - `GET /api/limits` — AI provider usage limits (cached 5m)
+- `POST /api/limits/redeem` — spend one banked reset on the host (signed-in admin)
 - `POST /api/limits/refresh` — force refresh provider limits (15s cooldown)
 - `GET /api/stream` — Server-Sent Events stream (2s interval)
 - `GET /api/alerts` — recent alerts and notification categories

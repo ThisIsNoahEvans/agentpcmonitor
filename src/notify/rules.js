@@ -90,7 +90,7 @@ function storageConditions(s, out) {
   }
 }
 
-function limitConditions(s, out) {
+function limitConditions(s, out, now = Date.now()) {
   for (const a of s.limits?.accounts || []) {
     const name = a.subtitle ? `${a.label} (${a.subtitle})` : a.label;
     const authBroken = Boolean(a.stale && a.note && /HTTP 40[13]|missing credentials|signing in/.test(a.note));
@@ -100,6 +100,17 @@ function limitConditions(s, out) {
     });
     if (!a.updatedAt) continue;
 
+    for (const reset of a.stale ? [] : a.resets || []) {
+      const left = Date.parse(reset.expiresAt) - now;
+      if (reset.expiresAt && !(left > 0)) continue;
+      const expiring = left <= 24 * 3600_000;
+      out.push({
+        key: `banked:${reset.ref}:${expiring ? 'expiry' : 'available'}`,
+        category: 'limits', raise: true, holdSec: 0,
+        title: `${name} has a reset ${expiring ? 'expiring within 24 hours' : 'available'}`,
+        body: `${reset.label} × ${reset.availableCount}${reset.expiresAt ? ' · expires ' + reset.expiresAt : ''}`,
+      });
+    }
     const windows = [
       ['session', a.sessionLabel || '5-hour', a.sessionUsedPct, a.sessionResetsAt],
       ['weekly', a.weeklyLabel || 'weekly', a.weeklyUsedPct, a.weeklyResetsAt],
@@ -187,7 +198,7 @@ export function evaluateConditions(snapshot, context = {}) {
   storageConditions(snapshot, out);
   smartConditions(snapshot, out);
   forecastConditions(snapshot, out);
-  limitConditions(snapshot, out);
+  limitConditions(snapshot, out, context.now);
   out.push(...budgetConditions(snapshot.usage, snapshot.usage?.budgets));
   runnerConditions(snapshot, out);
   dockerConditions(snapshot, out, context);

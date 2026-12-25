@@ -27,7 +27,7 @@ test('MCP discovery, negotiation, notifications and closed tool set', async () =
   assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.protocolVersion, '2025-06-18');
   assert.equal(await dispatch({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
   const { tools } = (await rpc('tools/list')).result;
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 11);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.inputSchema.additionalProperties));
   assert.equal((await rpc('actions/run')).error.code, -32601);
   for (const [name, args] of [['restart_runner'], ['constructor'], ['fleet_report', { module: 'management', action: 'wake' }],

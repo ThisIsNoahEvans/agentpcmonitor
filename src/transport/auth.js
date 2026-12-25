@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const ROLES = ['admin', 'viewer'];
+export const ROLES = ['admin', 'viewer', 'reset'];
 export const SESSION_TTL_MS = 30 * 86_400_000;
 export const PAIRING_TTL_MS = 10 * 60_000;
 const MAX_PAIRING_TTL_MS = 60 * 60_000;
@@ -128,6 +128,14 @@ export function createAuthStore({ dir, now = Date.now } = {}) {
     return rec && sameHash(rec.hash, sha256(m[2])) ? rec : null;
   }
 
+  function setResetAccess(id, enabled) {
+    return mutate(s => {
+      const key = s.keys.find(k => k.id === id);
+      if (!key || !['viewer', 'reset'].includes(key.role)) throw Error('Expected a viewer or reset key ID');
+      key.role = enabled ? 'reset' : 'viewer';
+    });
+  }
+
   function revokeKey(id) {
     return mutate((s) => {
       const before = s.keys.length;
@@ -222,7 +230,7 @@ export function createAuthStore({ dir, now = Date.now } = {}) {
 
   return {
     file,
-    createKey, verifyKey, revokeKey, listKeys, hasKeys, isDamaged,
+    createKey, verifyKey, setResetAccess, revokeKey, listKeys, hasKeys, isDamaged,
     issueSession, verifySession, rotateSessions, sessionGeneration,
     createPairing, redeemPairing, listPairings, verifyCompanion, revokeCompanion, listCompanions,
   };

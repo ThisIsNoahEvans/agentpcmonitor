@@ -8,8 +8,9 @@ import { DATA_DIR } from '../notify/store.js';
 import { createAuthStore } from './auth.js';
 
 const USAGE = `Usage: node src/transport/cli.js <command>
-  keys add --role admin|viewer --label NAME   Create a dashboard key (shown once)
+  keys add --role admin|viewer|reset --label NAME   Create a dashboard key (shown once)
   keys list                                   List keys (no secrets)
+  keys resets ID --access on|off              Toggle free MCP reset access for a viewer
   keys revoke ID                              Revoke a key and sign out its browsers
   pair [--label NAME] [--minutes 10]          Create a one-time companion pairing code
   companions list                             List paired companions
@@ -40,6 +41,12 @@ export function run(argv, { dir = DATA_DIR, print = console.log } = {}) {
   if (group === 'keys' && action === 'add') {
     const k = auth.createKey({ role: opts.role || 'viewer', label: typeof opts.label === 'string' ? opts.label : undefined });
     print(`Created ${k.role} key "${k.label}" (${k.id}). Copy it now; it is not shown again:\n\n  ${k.key}\n`);
+    return 0;
+  }
+  if (group === 'keys' && action === 'resets') {
+    if (!['on', 'off'].includes(opts.access)) throw Error('Choose --access on or off');
+    auth.setResetAccess(target, opts.access === 'on');
+    print(`Reset access ${opts.access} for ${target}`);
     return 0;
   }
   if (group === 'keys' && action === 'list') {

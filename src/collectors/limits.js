@@ -1,3 +1,4 @@
+import { resetOptions } from './resets.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,7 +63,7 @@ function clampPct(v) {
 
 // T3 Code already polls provider usage and caches it per provider instance, so
 // read that first: it costs no request against the throttled usage endpoint.
-const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
+export const T3_HOME = expandHome(process.env.T3CODE_HOME) || path.join(HOME, '.t3');
 const T3_CACHE_DIR = path.join(T3_HOME, 'caches');
 const T3_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
 export function parseT3Usage(d, acc, now = Date.now()) {
@@ -89,7 +90,8 @@ export function parseT3Usage(d, acc, now = Date.now()) {
     weeklyResetsAt: w.resetsAt || null,
     ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
     ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
-    ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null } : {}),
+    ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null,
+      resets: resetOptions(acc, ul, now).map(o => o.reset), } : {}),
   };
 }
 
@@ -325,4 +327,14 @@ export function collectProviderLimits() {
     refreshProviderLimits(false).catch(() => {});
   }
   return getLimitsSnapshot();
+}
+
+// Resolve only a currently enabled host instance against the latest T3 cache.
+export async function resolveReset(accountId, ref) {
+  const acc = (await getProviderAccounts({ strict: true })).find(a => a.id === accountId && a.usageAccess !== 'denied');
+  if (!acc) return null;
+  const raw = await readT3CacheRaw(acc);
+  if (!parseT3Usage(raw, acc)) return null;
+  const option = resetOptions(acc, raw.usageLimits).find(o => o.reset.ref === ref);
+  return option && { ...option, label: acc.label };
 }
