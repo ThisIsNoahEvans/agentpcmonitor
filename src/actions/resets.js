@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { promisify } from 'node:util';
 import { resolveReset, T3_HOME } from '../collectors/limits.js';
 import { DATA_DIR } from '../notify/store.js';
@@ -13,7 +14,9 @@ export async function connectT3() {
   const runtime = JSON.parse(await fs.readFile(path.join(T3_HOME, 'userdata/server-runtime.json'), 'utf8'));
   const url = new URL('/api/auth/websocket-ticket', runtime.origin);
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw Error('Local T3 required');
-  const { stdout } = await promisify(execFile)(process.env.APM_T3_BIN || 't3', [
+  const localBin = path.join(os.homedir(), '.local/bin/t3');
+  const binary = process.env.APM_T3_BIN || await fs.access(localBin).then(() => localBin, () => 't3');
+  const { stdout } = await promisify(execFile)(binary, [
     'auth', 'session', 'issue', '--base-dir', T3_HOME, '--scope', 'providers:manage',
     '--ttl', '1m', '--label', 'Monitor reset', '--token-only',
   ], { timeout: 10000 });

@@ -71,16 +71,17 @@ export function toAccount(id, inst) {
 let cache = { mtimeMs: -1, accounts: [] };
 
 // All enabled provider instances, in T3's settings order. Re-read on change.
-export async function getProviderAccounts() {
+export async function getProviderAccounts({ strict = false } = {}) {
   try {
     const st = await fs.stat(SETTINGS_FILE);
-    if (st.mtimeMs === cache.mtimeMs) return cache.accounts;
+    if (!strict && st.mtimeMs === cache.mtimeMs) return cache.accounts;
     const settings = JSON.parse(await fs.readFile(SETTINGS_FILE, 'utf8'));
     const accounts = Object.entries(settings.providerInstances || {})
       .filter(([, inst]) => inst && inst.enabled !== false)
       .map(([id, inst]) => ({ ...toAccount(id, inst), usageAccess: inst.usageAccess || 'allowed' }));
     cache = { mtimeMs: st.mtimeMs, accounts };
   } catch {
+    if (strict) return [];
     // Keep the last good list if settings.json is mid-write or unreadable.
   }
   return cache.accounts;

@@ -91,7 +91,7 @@ export function parseT3Usage(d, acc, now = Date.now()) {
     ...(acc.kind === 't3' ? { sessionLabel: s.label || null, weeklyLabel: w.label || null } : {}),
     ...(acc.kind === 'claude' ? { extraUsageEnabled: false } : {}),
     ...(ul.resetCredits ? { resetCreditsAvailable: ul.resetCredits.availableCount ?? null,
-      resets: resetOptions(acc, ul.resetCredits, now).map(o => o.reset), } : {}),
+      resets: resetOptions(acc, ul, now).map(o => o.reset), } : {}),
   };
 }
 
@@ -331,10 +331,10 @@ export function collectProviderLimits() {
 
 // Resolve only a currently enabled host instance against the latest T3 cache.
 export async function resolveReset(accountId, ref) {
-  const acc = (await loadAccounts()).find(a => a.id === accountId);
+  const acc = (await getProviderAccounts({ strict: true })).find(a => a.id === accountId && a.usageAccess !== 'denied');
   if (!acc) return null;
   const raw = await readT3CacheRaw(acc);
   if (!parseT3Usage(raw, acc)) return null;
-  const option = resetOptions(acc, raw.usageLimits.resetCredits).find(o => o.reset.ref === ref);
+  const option = resetOptions(acc, raw.usageLimits).find(o => o.reset.ref === ref);
   return option && { ...option, label: acc.label };
 }

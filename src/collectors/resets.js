@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 // Expose a reference bound to this account, never the provider grant ID.
 // Codex instances can report just a balance and redeem the next credit.
-export function resetOptions(acc, credits, now = Date.now()) {
+export function resetOptions(acc, { resetCredits: credits, windows }, now = Date.now()) {
   if (!(credits?.availableCount > 0) || !['claude', 'codex'].includes(acc.kind)) return [];
   const options = credits.options?.length ? credits.options : [{
     creditId: credits.nextCreditId, expiresAt: credits.nextExpiresAt,
@@ -14,6 +14,7 @@ export function resetOptions(acc, credits, now = Date.now()) {
         (acc.kind === 'claude' && !creditId)) return [];
     const ref = createHash('sha256').update(JSON.stringify([
       acc.id, acc.kind, creditId, availableCount, expiresAt,
+      creditId ? null : windows.map(w => w.resetsAt),
     ])).digest('hex');
     return [{ creditId, reset: { ref, label, description, availableCount, expiresAt: expiresAt ?? null } }];
   });
