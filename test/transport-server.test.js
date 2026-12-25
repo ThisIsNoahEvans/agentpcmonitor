@@ -66,6 +66,16 @@ test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots
 
     const v = { authorization: `Bearer ${viewerKey}` };
     const a = { authorization: `Bearer ${adminKey}` };
+    const mcp = (message, headers = {}) => call('/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...v, ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+    });
+    assert.equal((await call('/mcp', { headers: v })).status, 405);
+    assert.equal((await mcp({ id: 1, method: 'ping' }, { authorization: 'Bearer apm_invalid' })).status, 401);
+    assert.equal((await mcp({ id: 1, method: 'ping' }, { origin: 'https://other.invalid' })).status, 403);
+    assert.equal((await mcp({ method: 'notifications/initialized' })).status, 202);
+    const machines = await (await mcp({ id: 2, method: 'tools/call', params: { name: 'list_machines' } })).json();
+    assert.equal(JSON.parse(machines.result.content[0].text).data[0].id, 'local');
     const stats = await (await call('/api/stats', { headers: v })).json();
     assert.equal(stats.snapshot.pcs[0].id, 'local', 'pcs always includes local, even with no SSH peers');
     assert.equal(stats.snapshot.fleet.health.pcs, stats.snapshot.pcs.length);
@@ -83,6 +93,7 @@ test('server.js enforces sign-in, roles, CSRF and keeps pcs + fleet in snapshots
 
     const login = await call('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: srv.base }, body: JSON.stringify({ key: viewerKey }) });
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await mcp({ id: 3, method: 'ping' }, { authorization: '', cookie, origin: srv.base })).status, 401);
     assert.equal((await call('/api/push/thresholds', { method: 'POST', headers: { cookie, origin: srv.base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await call('/api/push/subscribe', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'no Origin');
     // Every fleet feature UI is served (as JS) after sign-in, and only after it.
