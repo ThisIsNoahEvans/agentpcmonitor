@@ -56,6 +56,27 @@ export function consume(socket, instanceId, creditId) {
   });
 }
 
+// Never replace an existing receipt. A definitive noCredit spent nothing,
+// so a later explicit request can claim the next slot (including after upgrade).
+async function claimReceipt(folder, ref, accountId, pending) {
+  for (let attempt = 0; ; attempt++) {
+    const file = path.join(folder, ref + (attempt ? '.' + attempt : '') + '.jsonl');
+    try {
+      await fs.writeFile(file, pending, { flag: 'wx', mode: 0o600 });
+      return file;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+    const text = await fs.readFile(file, 'utf8').catch(() => '');
+    if (!text.endsWith('\n')) return null;
+    try {
+      const rows = text.trimEnd().split('\n').map(line => JSON.parse(line));
+      if (rows.length !== 2 || rows.some(row => row.accountId !== accountId) ||
+          rows[0].outcome !== 'pending' || rows[1].outcome !== 'noCredit') return null;
+    } catch { return null; }
+  }
+}
+
 export function createRedeemer({ dir = DATA_DIR, lookup = resolveReset, connect = connectT3, notify } = {}) {
   const busy = new Set();
   return async function redeem({ accountId, ref }, actor) {
@@ -68,14 +89,9 @@ export function createRedeemer({ dir = DATA_DIR, lookup = resolveReset, connect 
       // An exclusive receipt survives simultaneous callers, crashes and lost replies.
       const folder = path.join(dir, 'resets');
       await fs.mkdir(folder, { recursive: true, mode: 0o700 });
-      const file = path.join(folder, ref + '.jsonl');
       const record = outcome => JSON.stringify({ at: Date.now(), actor, accountId, outcome }) + '\n';
-      try {
-        await fs.writeFile(file, record('pending'), { flag: 'wx', mode: 0o600 });
-      } catch (err) {
-        if (err.code === 'EEXIST') return 'duplicate';
-        throw err;
-      }
+      const file = await claimReceipt(folder, ref, accountId, record('pending'));
+      if (!file) return 'duplicate';
       let outcome;
       try {
         const socket = await connect();

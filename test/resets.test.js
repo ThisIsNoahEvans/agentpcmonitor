@@ -62,6 +62,16 @@ test('only one caller spends a grant, including across restarts and ambiguous re
   assert.deepEqual(sent[0].payload, { instanceId: 'test', creditId: 'grant' });
   assert.equal(alerts.length, 1);
   args.ref = 'b'.repeat(64);
+  outcome = 'noCredit';
+  assert.equal(await redeem(args, 'bot'), 'noCredit');
+  assert.equal(sent.length, 2, 'no automatic retry');
+  outcome = 'reset';
+  const retries = await Promise.all([make()(args, 'bot'), make()(args, 'bot')]);
+  assert.deepEqual(retries.sort(), ['duplicate', 'reset']);
+  assert.equal(sent.length, 3);
+  assert.equal(await make()(args, 'bot'), 'duplicate');
+  assert.match(await fs.readFile(path.join(dir, 'resets', args.ref + '.jsonl'), 'utf8'), /noCredit/);
+  args.ref = 'c'.repeat(64);
   outcome = 'nothingToReset';
   assert.equal(await redeem(args, 'bot'), outcome);
   outcome = 'unexpected';
